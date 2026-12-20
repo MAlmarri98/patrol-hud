@@ -1,0 +1,217 @@
+import Testing
+import Foundation
+import PIDDecoding
+@testable import ELM327
+
+@Suite struct ConsultIIParserTests {
+    private func frame(_ text: String) -> ConsultIIFrame? {
+        if case .positive(let f) = ConsultIIParser.parse(text) { return f }
+        return nil
+    }
+
+    @Test func realFramesFromLog() {
+        let cases: [(String, UInt16, [UInt8], Int)] = [
+            ("84FC106211021A1F", 0x1102, [0x1A], 0x1A),
+            ("85FC10621201006369", 0x1201, [0x00, 0x63], 0x63),
+            ("84FC10621101888C", 0x1101, [0x88], 0x88),
+            ("84FC10621103AFB5", 0x1103, [0xAF], 0xAF),
+            ("85FC10621209053346", 0x1209, [0x05, 0x33], 0x0533),
+            ("85FC1062130220BFE7", 0x1302, [0x20, 0xBF], 0x20BF),
+            ("85FC10621201006A70", 0x1201, [0x00, 0x6A], 0x6A),
+        ]
+        for (text, id, data, value) in cases {
+            let f = frame(text)
+            #expect(f?.id == id, "\(text)")
+            #expect(f?.data == data, "\(text)")
+            #expect(f?.rawValue == value, "\(text)")
+        }
+        #expect(frame("85FC10621201006369")?.hex == "0063")
+    }
+
+    @Test func adapterTextAroundFrame() {
+        let a = frame("BUS INIT: OK\r85FC10621201006A70\r\r>")
+        let b = frame("BUS INIT: OK85FC10621201006A70")
+        let c = frame("SEARCHING...\n85 FC 10 62 12 01 00 6A 70\n")
+        #expect(a?.rawValue == 0x6A)
+        #expect(b?.rawValue == 0x6A)
+        #expect(c?.rawValue == 0x6A)
+    }
+
+    @Test func checksumAndLengthRejected() {
+        let badSum = ConsultIIParser.parse("84FC10621101888D")
+        let badLen = ConsultIIParser.parse("85FC10621101888C")
+        let noSum = ConsultIIParser.parse("84FC10621101 88")
+        #expect({ if case .invalid(let w) = badSum { w.contains("checksum") } else { false } }())
+        #expect({ if case .invalid = badLen { true } else { false } }())
+        #expect({ if case .invalid = noSum { true } else { false } }())
+        let noData = ConsultIIParser.parse("NO DATA")
+        let busErr = ConsultIIParser.parse("BUS INIT: ERROR")
+        #expect(noData == .invalid("NO DATA"))
+        #expect({ if case .invalid = busErr { true } else { false } }())
+    }
+
+    @Test func negativeReply() {
+        let withSum = ConsultIIParser.parse("83FC107F221242")
+        let withoutSum = ConsultIIParser.parse("83FC107F2212")
+        let badSum = ConsultIIParser.parse("83FC107F221243")
+        #expect(withSum == .negative(service: 0x22, code: 0x12))
+        #expect(withoutSum == .negative(service: 0x22, code: 0x12))
+        #expect({ if case .invalid = badSum { true } else { false } }())
+    }
+
+    @Test func candidateMath() {
+        func v(_ id: UInt16, _ raw: Int) -> Double? { ConsultIICandidates.candidate(for: id).value(raw) }
+        #expect(v(0x1201, 0x65) == 1010)
+        #expect(v(0x1101, 0x88) == 86)
+        #expect(abs((v(0x1103, 0xAF) ?? 0) - 14.0) < 1e-9)
+        #expect(v(0x1102, 0x1A) == 26)
+        #expect(v(0x110D, 70) == 20)
+        #expect(v(0x1123, 100) == 100)
+        #expect(v(0x1119, 45) == 450)
+        #expect(abs((v(0x1204, 200) ?? 0) - 1.0) < 1e-9)
+        #expect(v(0x1209, 0x0533) == nil)
+        #expect(ConsultIICandidates.candidate(for: 0x1302).label == "unknown")
+        for id in ConsultIICandidates.pollIDs { #expect(ConsultIICandidates.all[id] != nil) }
+        #expect(ConsultIICandidates.pollIDs.count == 21)
+        let row = ConsultIIRow(id: 0x120F, label: "unknown", unit: "")
+        #expect(row.idHex == "120F")
+    }
+
+    @Test func safetyFilter() {
+        let accepted = ConsultIISafety.allowedAT.sorted() + ["2212011", "2212010401", "22 12 01", "221101", "2213021"]
+        for c in accepted { #expect(ConsultIISafety.isAllowed(c), "\(c)") }
+        let refused = ["ATFI", "ATSP3", "ATSH8110F1", "ATST10", "ATMA", "ATWM8110FC3E", "2101", "3E01", "1081",
+                       "14FF00", "04", "2E120100", "22120", "2212G1", "", "AT Z1", "3101"]
+        for c in refused { #expect(!ConsultIISafety.isAllowed(c), "\(c)") }
+        let normalised = try? ConsultIISafety.validate("22 12 01 1")
+        #expect(normalised == "2212011")
+    }
+}
+
+@Suite struct ConsultIISessionTests {
+    static let replies: [String: String] = [
+        "2212011": "85FC10621201006369",
+        "2211011": "84FC10621101888C",
+        "2211031": "84FC10621103AFB5",
+        "2211021": "84FC106211021A1F",
+        "2212091": "85FC10621209053346",
+        "2213021": "85FC1062130220BFE7",
+        "2211001": "83FC107F221242",
+        "2211181": "84FC10621118888D",   // bad checksum
+    ]
+
+    private func makeTransport(startOK: Bool = true) -> MockTransport {
+        let startCount = Box(0)
+        return MockTransport { cmd in
+            if cmd == "ATZ" { return MockTransport.reply("ELM327 v2.3") }
+            if cmd.hasPrefix("AT") { return MockTransport.reply("OK") }
+            if cmd == ConsultIISession.startRequest {
+                startCount.value += 1
+                if startOK, startCount.value >= 2 { return MockTransport.reply("BUS INIT: OK\r85FC10621201006A70") }
+                return MockTransport.reply("BUS INIT: ERROR")
+            }
+            return MockTransport.reply(Self.replies[cmd] ?? "NO DATA")
+        }
+    }
+
+    private func waitFor(seconds: Double = 20, _ cond: @Sendable () async -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < end {
+            if await cond() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await cond()
+    }
+
+    @Test func scriptedInitRetryKeepaliveAndPollCadence() async {
+        let transport = makeTransport()
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        let states = Box<[ConsultIIState]>([])
+        let stream = session.stateStream
+        let collector = Task { for await s in stream { states.value.append(s) } }
+
+        await session.start()
+        let initCount = ConsultIISession.initCommands.count + 2 + 2
+        let pollTarget = 67   // cycles 0..5 (62) plus part of cycle 6
+        let reached = await waitFor { transport.sent.count >= initCount + pollTarget }
+        #expect(reached)
+        await session.stop()
+        let finalState = await session.state
+        #expect(finalState == .idle)
+
+        let sent = transport.sent
+        let expectedInit = ConsultIISession.initCommands + ["2212010401", "2212010401", "ATWM221201", "ATST64"]
+        #expect(Array(sent.prefix(initCount)) == expectedInit)
+        #expect(!sent.contains("ATFI"))
+        for c in sent { #expect(ConsultIISafety.isAllowed(c), "\(c)") }
+
+        var expectedPoll: [String] = []
+        for cycle in 0..<6 { expectedPoll += ConsultIISession.pollIDs(cycle: cycle).map(ConsultIISession.pollCommand) }
+        #expect(expectedPoll.count == 62)
+        #expect(Array(sent.dropFirst(initCount).prefix(expectedPoll.count)) == expectedPoll)
+        #expect(Array(expectedPoll.prefix(5)) == ["2212011", "2211011", "2211031", "2211021", "2212091"])
+
+        let rows = await session.snapshot()
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let rpm = byID[0x1201]
+        #expect(rpm?.rawDecimal == 0x63)
+        #expect(rpm?.rawHex == "0063")
+        #expect(rpm?.candidateValue == 990)
+        #expect(rpm?.status == "ok")
+        #expect((rpm?.sampleCount ?? 0) >= 6)
+        #expect(rpm?.lastUpdate != nil)
+        #expect(byID[0x1101]?.candidateValue == 86)
+        #expect(byID[0x1302]?.rawHex == "20BF")
+        #expect(byID[0x1302]?.candidateValue == nil)
+        #expect(byID[0x1100]?.status == "rejected")
+        #expect(byID[0x1118]?.status == "invalid")
+        #expect(byID[0x110D]?.status == "no reply")
+        #expect(byID[0x110D]?.sampleCount == 0)
+        #expect(rows.map(\.id) == ConsultIICandidates.pollIDs)
+
+        let text = await session.tableText()
+        #expect(text.hasPrefix("UNCONFIRMED candidate values"))
+        #expect(text.contains("1201"))
+
+        try? await Task.sleep(for: .milliseconds(50))
+        collector.cancel()
+        let seen = states.value
+        #expect(seen.first == .connecting)
+        #expect(seen.contains(.running))
+        #expect(seen.last == .idle)
+    }
+
+    @Test func busInitFailsThreeTimes() async {
+        let transport = makeTransport(startOK: false)
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        await session.start()
+        let done = await waitFor {
+            if case .failed = await session.state { return true }
+            return false
+        }
+        #expect(done)
+        let sent = transport.sent
+        #expect(sent.filter { $0 == ConsultIISession.startRequest }.count == 3)
+        #expect(!sent.contains("ATWM221201"))
+        #expect(!sent.contains { $0.hasSuffix("1") && $0.hasPrefix("22") && $0.count == 7 })
+    }
+
+    @Test func stopWhileWaitingForReply() async {
+        // Adapter goes silent after init: stop must still return promptly.
+        let transport = MockTransport { cmd in
+            if cmd == "ATZ" { return MockTransport.reply("ELM327 v2.3") }
+            if cmd.hasPrefix("AT") { return MockTransport.reply("OK") }
+            if cmd == ConsultIISession.startRequest { return MockTransport.reply("85FC10621201006A70") }
+            return nil
+        }
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(30))
+        await session.start()
+        let polling = await waitFor { transport.sent.contains("2212011") }
+        #expect(polling)
+        let started = ContinuousClock.now
+        await session.stop()
+        #expect(ContinuousClock.now - started < .seconds(5))
+        let finalState = await session.state
+        #expect(finalState == .idle)
+    }
+}
