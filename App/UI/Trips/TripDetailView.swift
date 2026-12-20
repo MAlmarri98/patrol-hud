@@ -2,6 +2,7 @@
 import SwiftUI
 import Charts
 import PIDDecoding
+import ELM327
 import VehicleState
 
 struct TripDetailView: View {
@@ -142,6 +143,7 @@ struct TripDetailView: View {
                 names[.standard(id)] = (s.name, s.unit)
             }
             for c in model.settings.session.customPIDs { names[.custom(c.id)] = (c.name, c.unit) }
+            for x in ConsultIIMetrics.extras { names[x.key] = (x.name, x.unit) }
             let text = CSVExporter.csv(t, names: names)
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("patrol-trip-\(ref.id.uuidString.prefix(8))")

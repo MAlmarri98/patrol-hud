@@ -91,7 +91,8 @@ import VehicleState
                     CarPlayTemplateBuilder.statusSections(for: s, profile: profile, scale: scale))
             case CarPlayTemplateBuilder.faultsTag:
                 (template as? CPListTemplate)?.updateSections(
-                    CarPlayTemplateBuilder.faultSections(for: s, dtcs: dtcs))
+                    CarPlayTemplateBuilder.faultSections(for: s, dtcs: dtcs,
+                                                         consultMode: model.settings.usesConsultSession))
             default:
                 break
             }
@@ -119,6 +120,8 @@ import VehicleState
 
     /// One read-only DTC read (modes 03 / 07) per CarPlay connection once the adapter is up. Never clears.
     private func readFaultCodesOnceIfConnected(_ s: VehicleSnapshot) {
+        // Consult II mode never sends service 03/07 (readDTCs would refuse anyway).
+        guard !model.settings.usesConsultSession else { return }
         guard !dtcReadStarted, s.connection == .connected || s.connection == .polling else { return }
         dtcReadStarted = true
         Task { @MainActor [weak self] in

@@ -1,6 +1,7 @@
 // MetricInfo.swift (WP5). Display metadata for a MetricKey: label, unit, decimals, gauge range, bands.
 import SwiftUI
 import PIDDecoding
+import ELM327
 import VehicleState
 
 struct MetricInfo {
@@ -36,6 +37,12 @@ struct MetricInfo {
         let bands: [ArcBand] = []
         switch key {
         case .custom(let id):
+            if let x = ConsultIIMetrics.extra(for: id) {
+                // Ranges that cross zero (fuel trims) get a centre mark.
+                let zero: Double? = x.range.lowerBound < 0 ? 0 : nil
+                return MetricInfo(key: key, label: x.name, name: x.name, unit: x.unit, decimals: x.decimals,
+                                  range: x.range, zero: zero, bands: bands, supportsCode: nil)
+            }
             if let c = settings.session.customPIDs.first(where: { $0.id == id }) {
                 let decimals = (c.range.upperBound - c.range.lowerBound) > 50 ? 0 : 1
                 return MetricInfo(key: key, label: c.name, name: c.name, unit: c.unit, decimals: decimals,

@@ -46,7 +46,9 @@ enum GaugePickerLogic {
         }
     }
 
-    static func sections(supported: SupportedPIDs, customPIDs: [CustomPID], layout: GaugeLayout) -> GaugePickerSections {
+    /// `extraKeys` are fixed extra metrics (Consult II mode), listed in the custom section before custom PIDs.
+    static func sections(supported: SupportedPIDs, customPIDs: [CustomPID], layout: GaugeLayout,
+                         extraKeys: [MetricKey] = []) -> GaugePickerSections {
         let known = !supported.isEmpty
         let isFull = layout.strip.count >= maxStrip
         let used = Set([layout.left, layout.right] + layout.strip)
@@ -67,7 +69,7 @@ enum GaugePickerLogic {
                 unsupported.append(row(key, toggle: false))
             }
         }
-        let custom = customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
+        let custom = (extraKeys + customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) })
             .filter { !used.contains($0) }
             .map { row($0, toggle: !isFull) }
 

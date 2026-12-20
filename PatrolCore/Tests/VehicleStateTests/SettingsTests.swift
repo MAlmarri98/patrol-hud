@@ -86,12 +86,15 @@ import ELM327
         s.transport = .bluetooth
         #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: false))
         #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+        #expect(!s.usesConsultSession)
         s.vehicleProtocol = .nissanConsultII
-        #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: false))
+        #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: false))
         #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+        #expect(s.usesConsultSession)
         s.transport = .demo(.driving)
         #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: false))
         #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+        #expect(!s.usesConsultSession)
     }
 
     @Test func nightModeRawValues() throws {

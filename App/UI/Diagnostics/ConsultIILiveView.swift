@@ -1,5 +1,5 @@
-// ConsultIILiveView.swift. Read-only Nissan Consult II live table. Candidate values are unconfirmed.
-// Display only: nothing here feeds the dashboard or AppModel gauges.
+// ConsultIILiveView.swift. Read-only Nissan Consult II live table. Each row shows its confidence level.
+// Display only: this screen feeds nothing. Sections: Confirmed / Unconfirmed / Raw (bit flags as hex + binary).
 import SwiftUI
 import UIKit
 import ELM327
@@ -17,8 +17,19 @@ struct ConsultIILiveView: View {
             Divider().overlay(palette.hairline)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(runner.rows) { row in
-                        ConsultIIRowView(row: row)
+                    ForEach(ConsultIILiveSection.allCases, id: \.self) { section in
+                        let sectionRows: [ConsultIIRow] = runner.rows.filter {
+                            ConsultIICandidates.candidate(for: $0.id).section == section
+                        }
+                        if !sectionRows.isEmpty {
+                            Text(section.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.top, 6)
+                            ForEach(sectionRows) { row in
+                                ConsultIIRowView(row: row)
+                            }
+                        }
                     }
                 }
                 .padding(10)
@@ -34,11 +45,11 @@ struct ConsultIILiveView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Unconfirmed candidate values, compare with Car Scanner",
+            Label("Each value shows its level: confirmed, verify on drive or unconfirmed",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.accent)
-            Label("Read-only. Stops the normal OBD session first. Not shown on the dashboard.",
+            Label("Read-only. Stops the main session first. Any value here with a number can go on the dashboard (Gauges).",
                   systemImage: "lock.fill")
                 .font(.footnote).foregroundStyle(palette.textSecondary)
             Text(runner.stateText)
@@ -118,10 +129,20 @@ private struct ConsultIIRowView: View {
     }
 
     private var candidateText: String {
-        guard let v = row.candidateValue else { return "-- (unconfirmed)" }
+        switch row.kind {
+        case .bitFlags:
+            return row.rawHex.isEmpty ? "--" : "bin " + row.rawBinary
+        case .staticInfo:
+            return "read once per session"
+        case .unknown:
+            return "raw only"
+        case .value:
+            break
+        }
+        guard let v = row.candidateValue else { return "-- (\(row.confidence.text))" }
         let number: String = String(format: "%.2f", v)
         let unitPart: String = row.unit.isEmpty ? "" : " " + row.unit
-        return number + unitPart + " (unconfirmed)"
+        return number + unitPart + " (\(row.confidence.text))"
     }
 
     private var detailText: String {

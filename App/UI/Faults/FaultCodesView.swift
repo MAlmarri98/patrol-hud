@@ -24,6 +24,8 @@ struct FaultCodesView: View {
 
     private var engineRunning: Bool { model.snapshot.engine == .running }
     private var engineOff: Bool { model.snapshot.engine == .off }
+    /// Consult II mode is read-only: no service 03/07/04 is ever sent, so Read/Clear are disabled.
+    private var consultMode: Bool { model.settings.usesConsultSession }
 
     var body: some View {
         NavigationStack {
@@ -34,6 +36,13 @@ struct FaultCodesView: View {
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
+                }
+                if consultMode {
+                    Section {
+                        Label("Not available in Consult II mode yet", systemImage: "info.circle")
+                            .foregroundStyle(palette.textSecondary)
+                            .listRowBackground(palette.surface)
+                    }
                 }
                 if let errorText {
                     Section {
@@ -58,7 +67,7 @@ struct FaultCodesView: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                         .listRowBackground(Color.clear)
                     }
-                } else if !hasRead && errorText == nil {
+                } else if !hasRead && errorText == nil && !consultMode {
                     Section {
                         Text("Tap Read Codes to ask the ECU. Connect or start Demo first.")
                             .foregroundStyle(palette.textSecondary)
@@ -82,12 +91,12 @@ struct FaultCodesView: View {
                     Button { Task { await read() } } label: {
                         HStack { Label("Read Codes", systemImage: "arrow.clockwise"); Spacer(); if isReading { ProgressView() } }
                     }
-                    .disabled(isReading)
+                    .disabled(isReading || consultMode)
                     Button(role: .destructive) {
                         engineOffConfirmed = false
                         showConfirm = true
                     } label: { Label("Clear Codes", systemImage: "trash") }
-                    .disabled(!engineOff || isReading)
+                    .disabled(!engineOff || isReading || consultMode)
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if engineRunning {
@@ -102,7 +111,7 @@ struct FaultCodesView: View {
             .scrollContentBackground(.hidden)
             .background(palette.bg)
             .navigationTitle("Fault Codes")
-            .refreshable { await read() }
+            .refreshable { if !consultMode { await read() } }
             .sheet(isPresented: $showConfirm) { confirmSheet }
         }
     }
@@ -132,6 +141,7 @@ struct FaultCodesView: View {
     }
 
     private func read() async {
+        guard !consultMode else { return }
         isReading = true
         defer { isReading = false }
         do {
@@ -146,6 +156,7 @@ struct FaultCodesView: View {
     }
 
     private func clear() async {
+        guard !consultMode else { return }
         do {
             try await model.clearDTCs(confirmed: true)
             clearResult = "Codes cleared."

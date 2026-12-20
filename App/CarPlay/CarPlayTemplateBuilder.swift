@@ -197,7 +197,8 @@ struct CarPlayGridItem: Equatable, Sendable {
     }
 
     /// Read-only faults: active alerts, then stored/pending DTC codes. `dtcs == nil` means not read yet.
-    static func faultRows(for s: VehicleSnapshot, dtcs: [DTC]?) -> [CarPlayRow] {
+    /// `consultMode`: codes are never read in Nissan Consult II mode, so a fixed note replaces them.
+    static func faultRows(for s: VehicleSnapshot, dtcs: [DTC]?, consultMode: Bool = false) -> [CarPlayRow] {
         var rows: [CarPlayRow] = []
         if s.alerts.isEmpty {
             rows.append(CarPlayRow(text: "No active alerts", detail: nil))
@@ -206,6 +207,10 @@ struct CarPlayGridItem: Equatable, Sendable {
                 rows.append(CarPlayRow(text: "\(metricName(a.metric)) \(alertText(a.level).lowercased())",
                                        detail: "since \(clock(a.since))"))
             }
+        }
+        if consultMode {
+            rows.append(CarPlayRow(text: "Fault codes: not available in Consult II mode yet", detail: nil))
+            return Array(rows.prefix(maxListItems))
         }
         switch dtcs {
         case nil:
@@ -334,8 +339,8 @@ struct CarPlayGridItem: Equatable, Sendable {
         return CPListImageRowItem(text: "Gauges", images: images)
     }
 
-    static func faultSections(for s: VehicleSnapshot, dtcs: [DTC]?) -> [CPListSection] {
-        [CPListSection(items: faultRows(for: s, dtcs: dtcs).map { CPListItem(text: $0.text, detailText: $0.detail) })]
+    static func faultSections(for s: VehicleSnapshot, dtcs: [DTC]?, consultMode: Bool = false) -> [CPListSection] {
+        [CPListSection(items: faultRows(for: s, dtcs: dtcs, consultMode: consultMode).map { CPListItem(text: $0.text, detailText: $0.detail) })]
     }
 
     static func detailTemplate(_ id: CarPlayGridID, for s: VehicleSnapshot, profile: EngineProfile) -> CPListTemplate {

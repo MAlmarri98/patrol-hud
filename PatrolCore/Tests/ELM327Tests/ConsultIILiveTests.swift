@@ -61,20 +61,56 @@ import PIDDecoding
 
     @Test func candidateMath() {
         func v(_ id: UInt16, _ raw: Int) -> Double? { ConsultIICandidates.candidate(for: id).value(raw) }
-        #expect(v(0x1201, 0x65) == 1010)
+        #expect(v(0x1201, 0x65) == 1262.5)
         #expect(v(0x1101, 0x88) == 86)
         #expect(abs((v(0x1103, 0xAF) ?? 0) - 14.0) < 1e-9)
         #expect(v(0x1102, 0x1A) == 26)
-        #expect(v(0x110D, 70) == 20)
-        #expect(v(0x1123, 100) == 100)
-        #expect(v(0x1119, 45) == 450)
+        #expect(v(0x110D, 66) == 825)
+        #expect(v(0x1123, 100) == 0)
+        #expect(abs((v(0x1119, 45) ?? 0) - 0.45) < 1e-9)
         #expect(abs((v(0x1204, 200) ?? 0) - 1.0) < 1e-9)
-        #expect(v(0x1209, 0x0533) == nil)
-        #expect(ConsultIICandidates.candidate(for: 0x1302).label == "unknown")
+        #expect(abs((v(0x1209, 0x0533) ?? 0) - 13.31) < 1e-9)   // MAF g/s x0.01, not injection
+        #expect(ConsultIICandidates.candidate(for: 0x1302).label == "bit flags")
+        #expect(ConsultIICandidates.candidate(for: 0x1302).kind == .bitFlags)
+        #expect(ConsultIICandidates.candidate(for: 0x1100).kind == .staticInfo)
+        #expect(ConsultIICandidates.candidate(for: 0x112D).kind == .unknown)
         for id in ConsultIICandidates.pollIDs { #expect(ConsultIICandidates.all[id] != nil) }
-        #expect(ConsultIICandidates.pollIDs.count == 21)
+        #expect(ConsultIICandidates.pollIDs.count == 48)
+        #expect(Set(ConsultIICandidates.pollIDs).count == 48)
         let row = ConsultIIRow(id: 0x120F, label: "unknown", unit: "")
         #expect(row.idHex == "120F")
+    }
+
+    @Test func sectionsAndBinary() {
+        func section(_ id: UInt16) -> ConsultIILiveSection { ConsultIICandidates.candidate(for: id).section }
+        #expect(section(0x1201) == .confirmed)
+        #expect(section(0x1102) == .confirmed)   // verify on drive still in Confirmed
+        #expect(section(0x1209) == .confirmed)
+        #expect(section(0x1118) == .unconfirmed)
+        #expect(section(0x1108) == .unconfirmed)
+        #expect(section(0x1302) == .raw)
+        #expect(section(0x1300) == .raw)
+        #expect(section(0x1106) == .raw)
+        #expect(ConsultIICandidates.binary(hex: "20BF") == "0010 0000 1011 1111")
+        #expect(ConsultIICandidates.binary(hex: "05") == "0000 0101")
+        #expect(ConsultIICandidates.binary(hex: "") == "")
+        var row = ConsultIIRow(id: 0x1302, label: "bit flags", unit: "")
+        row.rawHex = "20BF"
+        #expect(row.rawBinary == "0010 0000 1011 1111")
+    }
+
+    @Test func pollCycleSchedule() {
+        let fast: [UInt16] = [0x1201, 0x1101]
+        let slow: [UInt16] = [0x1103]
+        let once: [UInt16] = [0x1100, 0x1201]
+        #expect(ConsultIISession.pollIDs(cycle: 0, fast: fast, slow: slow, once: once) == [0x1201, 0x1101, 0x1103, 0x1100])
+        #expect(ConsultIISession.pollIDs(cycle: 1, fast: fast, slow: slow, once: once) == fast)
+        #expect(ConsultIISession.pollIDs(cycle: 5, fast: fast, slow: slow, once: once) == [0x1201, 0x1101, 0x1103])
+        let c0 = ConsultIISession.pollIDs(cycle: 0)
+        let c5 = ConsultIISession.pollIDs(cycle: 5)
+        #expect(c0.count == 48)
+        #expect(c5.count == 42)
+        #expect(ConsultIISession.pollIDs(cycle: 3).count == 5)
     }
 
     @Test func safetyFilter() {
@@ -110,8 +146,21 @@ import PIDDecoding
                 if startOK, startCount.value >= 2 { return MockTransport.reply("BUS INIT: OK\r85FC10621201006A70") }
                 return MockTransport.reply("BUS INIT: ERROR")
             }
-            return MockTransport.reply(Self.replies[cmd] ?? "NO DATA")
+            if let r = Self.replies[cmd] { return MockTransport.reply(r) }
+            return MockTransport.reply(Self.genericReply(cmd))
         }
+    }
+
+    /// Valid one-byte frame (data 0x50) for any other 22xxxx1 read; 110D stays silent ("NO DATA").
+    static func genericReply(_ cmd: String) -> String {
+        guard cmd.count == 7, cmd.hasPrefix("22"), cmd != "22110D1",
+              let a = UInt8(String(Array(cmd)[2...3]), radix: 16),
+              let b = UInt8(String(Array(cmd)[4...5]), radix: 16) else { return "NO DATA" }
+        let bytes: [UInt8] = [0x84, 0xFC, 0x10, 0x62, a, b, 0x50]
+        var sum = 0
+        for x in bytes { sum += Int(x) }
+        let all: [UInt8] = bytes + [UInt8(sum & 0xFF)]
+        return all.map { String(format: "%02X", $0) }.joined()
     }
 
     private func waitFor(seconds: Double = 20, _ cond: @Sendable () async -> Bool) async -> Bool {
@@ -132,7 +181,7 @@ import PIDDecoding
 
         await session.start()
         let initCount = ConsultIISession.initCommands.count + 2 + 2
-        let pollTarget = 67   // cycles 0..5 (62) plus part of cycle 6
+        let pollTarget = 113   // cycles 0..5 (110) plus part of cycle 6
         let reached = await waitFor { transport.sent.count >= initCount + pollTarget }
         #expect(reached)
         await session.stop()
@@ -147,7 +196,7 @@ import PIDDecoding
 
         var expectedPoll: [String] = []
         for cycle in 0..<6 { expectedPoll += ConsultIISession.pollIDs(cycle: cycle).map(ConsultIISession.pollCommand) }
-        #expect(expectedPoll.count == 62)
+        #expect(expectedPoll.count == 110)   // 48 + 4 x 5 + 42
         #expect(Array(sent.dropFirst(initCount).prefix(expectedPoll.count)) == expectedPoll)
         #expect(Array(expectedPoll.prefix(5)) == ["2212011", "2211011", "2211031", "2211021", "2212091"])
 
@@ -156,13 +205,17 @@ import PIDDecoding
         let rpm = byID[0x1201]
         #expect(rpm?.rawDecimal == 0x63)
         #expect(rpm?.rawHex == "0063")
-        #expect(rpm?.candidateValue == 990)
+        #expect(rpm?.candidateValue == 1237.5)
         #expect(rpm?.status == "ok")
         #expect((rpm?.sampleCount ?? 0) >= 6)
         #expect(rpm?.lastUpdate != nil)
         #expect(byID[0x1101]?.candidateValue == 86)
         #expect(byID[0x1302]?.rawHex == "20BF")
         #expect(byID[0x1302]?.candidateValue == nil)
+        #expect(byID[0x1302]?.rawBinary == "0010 0000 1011 1111")
+        #expect(abs((byID[0x1209]?.candidateValue ?? 0) - 13.31) < 1e-9)
+        #expect(byID[0x1300]?.sampleCount == 1)   // static: read once
+        #expect(byID[0x1201]?.status == "ok")
         #expect(byID[0x1100]?.status == "rejected")
         #expect(byID[0x1118]?.status == "invalid")
         #expect(byID[0x110D]?.status == "no reply")
@@ -170,8 +223,10 @@ import PIDDecoding
         #expect(rows.map(\.id) == ConsultIICandidates.pollIDs)
 
         let text = await session.tableText()
-        #expect(text.hasPrefix("UNCONFIRMED candidate values"))
+        #expect(text.hasPrefix("Consult II values"))
+        #expect(text.contains("verify on drive"))
         #expect(text.contains("1201"))
+        #expect(text.contains("0010 0000 1011 1111"))
 
         try? await Task.sleep(for: .milliseconds(50))
         collector.cancel()

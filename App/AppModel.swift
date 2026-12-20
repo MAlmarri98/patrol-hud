@@ -11,6 +11,35 @@ import OBDSimulator
     func publish(_ snapshot: VehicleSnapshot, transitions: [AlertTransition])
 }
 
+/// The active main session: OBD-II (Bluetooth or demo) or the read-only Nissan Consult II session.
+/// Only `.obd` can read or clear fault codes; Consult never sends service 03/07/04.
+enum MainSession: Sendable {
+    case obd(OBDSession)
+    /// `started` is the `start()` call; `stop()` waits for it so a quick Start/Stop cannot leave polling running.
+    case consult(ConsultIISession, started: Task<Void, Never>)
+
+    var obd: OBDSession? {
+        if case .obd(let s) = self { return s }
+        return nil
+    }
+
+    var isConsult: Bool {
+        if case .consult = self { return true }
+        return false
+    }
+
+    /// Stops polling and closes the transport.
+    func stop() async {
+        switch self {
+        case .obd(let s):
+            await s.stop()
+        case .consult(let c, let started):
+            await started.value
+            await c.stop()
+        }
+    }
+}
+
 @MainActor @Observable final class AppModel {
     static let shared: AppModel = {
         let model = AppModel(
@@ -49,8 +78,11 @@ import OBDSimulator
         storedSettings.allowsNormalSession(diagnosticsOwnsAdapter: diagnosticsOwnsAdapter)
     }
 
-    /// True while a normal (or demo) session exists.
-    var hasSession: Bool { session != nil }
+    /// True while a main session (OBD-II, demo or Consult II) exists.
+    var hasSession: Bool { active != nil }
+
+    /// True while the main session is the read-only Consult II session (no fault codes, Consult metrics only).
+    var isConsultSession: Bool { active?.isConsult ?? false }
 
     /// Gauge picker sheet (DESIGN 17.5); the dashboard presents it.
     var isGaugePickerPresented: Bool = false
@@ -60,7 +92,11 @@ import OBDSimulator
     private var storedSettings: AppSettings
     private let settingsStore: SettingsStore
     @ObservationIgnored private var sinks: [any SnapshotSink] = []
-    @ObservationIgnored private var session: OBDSession?
+    @ObservationIgnored private var active: MainSession?
+    /// The OBD-II session, nil in Consult II mode (so DTC / raw commands are refused there).
+    private var session: OBDSession? { active?.obd }
+    /// Consult II state stream consumer (the sample consumer is `eventTask`).
+    @ObservationIgnored private var consultStateTask: Task<Void, Never>?
     /// The in-flight stop of the previous session (awaited by `stopSessionAndWait`).
     @ObservationIgnored private var pendingStop: Task<Void, Never>?
     @ObservationIgnored private var simulator: SimulatedELM327?
@@ -100,12 +136,9 @@ import OBDSimulator
     // MARK: Session lifecycle
 
     func startSession() {
-        guard session == nil else { return }
+        guard active == nil else { return }
         guard canStartNormalSession else {
-            let reason: String = diagnosticsOwnsAdapter
-                ? "a diagnostics screen is using the adapter"
-                : "Vehicle protocol is Nissan Consult II"
-            appendLog(.info, .session, "Normal OBD-II session not started: \(reason)")
+            appendLog(.info, .session, "Session not started: a diagnostics screen is using the adapter")
             return
         }
 
@@ -114,6 +147,11 @@ import OBDSimulator
         alertEngine = AlertEngine(settings: storedSettings.alerts)
         tripRecorder = TripRecorder()
         lastEngine = .unknown
+
+        if storedSettings.usesConsultSession {
+            startConsultSession()
+            return
+        }
 
         let transport: any OBDTransport
         switch storedSettings.transport {
@@ -135,20 +173,10 @@ import OBDSimulator
         }
 
         let s = OBDSession(transport: transport, settings: storedSettings.session)
-        session = s
+        active = .obd(s)
         let events = s.events
 
-        if usesSystemServices {
-            addSink(notifier)
-            addSink(snapshotWriter)
-            addSink(LiveActivityController.shared)
-            notifier.configure(cooldown: storedSettings.alerts.renotifyAfter)
-            LiveActivityController.shared.start()
-            if !requestedAuthorization, !LaunchOptions.current.isDemoLaunch {
-                requestedAuthorization = true
-                Task { await notifier.requestAuthorization() }
-            }
-        }
+        startSystemServices()
 
         eventTask = Task { [weak self] in
             for await event in events {
@@ -156,6 +184,80 @@ import OBDSimulator
                 self.handle(event)
             }
         }
+        startTick()
+
+        Task { await s.start() }
+        updateScreenAwake()
+    }
+
+    /// Read-only Consult II main session. Polls the core dashboard ids plus every id the current layout uses
+    /// (ConsultIIMetrics.pollPlan); everything goes through `handle(_:)` so alerts, trips and staleness are shared.
+    private func startConsultSession() {
+        reducer.isDemo = false
+        simulator = nil
+        let ble = BLETransport(adapter: storedSettings.adapter)
+        ble.onAdapterResolved = { [weak self] record in
+            Task { @MainActor in self?.adapterResolved(record) }
+        }
+        let plan = ConsultIIMetrics.pollPlan(layoutKeys: Self.layoutKeys(storedSettings.layout))
+        let c = ConsultIISession(transport: ble, fastIDs: plan.fast, slowIDs: plan.slow, onceIDs: [])
+        let started = Task { await c.start() }
+        active = .consult(c, started: started)
+        appendLog(.info, .session, "Consult II session started (read-only)")
+
+        startSystemServices()
+        let d = Diagnostics(adapterName: storedSettings.adapter?.name,
+                            protocolDescription: ConsultIIMetrics.protocolDescription,
+                            supported: ConsultIIMetrics.supported)
+        handle(.diagnostics(d))
+
+        let updates = c.updates
+        let states = c.stateStream
+        eventTask = Task { [weak self] in
+            var lastSeen: [UInt16: Date] = [:]
+            for await rows in updates {
+                guard let self else { return }
+                let samples = ConsultIIMetrics.samples(from: rows, lastSeen: &lastSeen)
+                for sample in samples { self.handle(.sample(sample)) }
+            }
+        }
+        consultStateTask = Task { [weak self] in
+            for await st in states {
+                guard let self, !Task.isCancelled else { return }
+                self.consultStateChanged(st)
+            }
+        }
+        startTick()
+        updateScreenAwake()
+    }
+
+    private func consultStateChanged(_ st: ConsultIIState) {
+        if case .failed(let why) = st {
+            appendLog(.error, .session, "Consult II session failed: \(why)")
+            // End the session so Start works again; keep the reason visible in Diagnostics.
+            beginStopSession()
+            diagnostics = Diagnostics(adapterName: storedSettings.adapter?.name,
+                                      protocolDescription: ConsultIIMetrics.protocolDescription,
+                                      lastError: why)
+            return
+        }
+        handle(.state(ConsultIIMetrics.sessionState(st)))
+    }
+
+    private func startSystemServices() {
+        guard usesSystemServices else { return }
+        addSink(notifier)
+        addSink(snapshotWriter)
+        addSink(LiveActivityController.shared)
+        notifier.configure(cooldown: storedSettings.alerts.renotifyAfter)
+        LiveActivityController.shared.start()
+        if !requestedAuthorization, !LaunchOptions.current.isDemoLaunch {
+            requestedAuthorization = true
+            Task { await notifier.requestAuthorization() }
+        }
+    }
+
+    private func startTick() {
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -163,9 +265,6 @@ import OBDSimulator
                 self.tick()
             }
         }
-
-        Task { await s.start() }
-        updateScreenAwake()
     }
 
     func stopSession() {
@@ -192,11 +291,13 @@ import OBDSimulator
         diagnosticsOwners = max(0, diagnosticsOwners - 1)
     }
 
+    /// Stops whichever main session is active (OBD-II, demo or Consult II).
     private func beginStopSession() {
-        guard let s = session else { return }
-        session = nil
+        guard let s = active else { return }
+        active = nil
         simulator = nil
         eventTask?.cancel(); eventTask = nil
+        consultStateTask?.cancel(); consultStateTask = nil
         tickTask?.cancel(); tickTask = nil
 
         if let trip = tripRecorder.forceEnd(now: .now) { persist(trip) }
@@ -344,7 +445,7 @@ import OBDSimulator
         isForeground = foreground
         updateScreenAwake()
         // A Live Activity can end while we were away (8 h limit / dismissed); try again when visible.
-        if foreground, session != nil, usesSystemServices { LiveActivityController.shared.start() }
+        if foreground, active != nil, usesSystemServices { LiveActivityController.shared.start() }
     }
 
     private func updateScreenAwake() {
@@ -360,6 +461,10 @@ import OBDSimulator
         // Direct write: refreshing the cached characteristics must not restart the session.
         storedSettings.adapter = record
         try? settingsStore.save(storedSettings)
+    }
+
+    private static func layoutKeys(_ layout: GaugeLayout) -> [MetricKey] {
+        [layout.left, layout.right] + layout.strip
     }
 
     private func settingsDidChange(from old: AppSettings, to new: AppSettings) {
@@ -378,16 +483,23 @@ import OBDSimulator
             Task { await s.update(settings: sessionSettings) }
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
+        if old.layout != new.layout, case .consult(let c, _)? = active {
+            let plan = ConsultIIMetrics.pollPlan(layoutKeys: Self.layoutKeys(new.layout))
+            let fast: [UInt16] = plan.fast
+            let slow: [UInt16] = plan.slow
+            Task { await c.setPollIDs(fast: fast, slow: slow) }
+        }
 
-        // Switching to Consult II stops a running Bluetooth session; it will not restart.
-        if session != nil, !canStartNormalSession {
+        if active != nil, !canStartNormalSession {
             stopSession()
             return
         }
-        guard session != nil else { return }
+        guard active != nil else { return }
         let transportChanged = old.transport != new.transport
         let adapterChanged = new.transport == .bluetooth && old.adapter?.peripheralID != new.adapter?.peripheralID
-        if transportChanged || adapterChanged {
+        // Switching OBD-II <-> Consult II restarts the Bluetooth session with the other implementation.
+        let protocolChanged = old.usesConsultSession != new.usesConsultSession
+        if transportChanged || adapterChanged || protocolChanged {
             if case .demo(let a) = old.transport, case .demo(let b) = new.transport, a != b, let sim = simulator {
                 Task { await sim.setScenario(b) }
             } else {

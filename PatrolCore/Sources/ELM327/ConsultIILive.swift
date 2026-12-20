@@ -1,6 +1,6 @@
 // ConsultIILive.swift. Read-only Nissan Consult II (KWP2000 service 22 over ISO 14230, ATSP5) live session.
 // Init sequence copied from a working Car Scanner log on a vLinker (ELM327 v2.3). Every command passes
-// ConsultIISafety before it reaches the transport. Candidate value formulas are UNCONFIRMED hypotheses.
+// ConsultIISafety before it reaches the transport. Each candidate carries a confidence level (ConsultIIConfidence).
 import Foundation
 import PIDDecoding
 
@@ -108,56 +108,147 @@ enum ConsultIIHex {
     }
 }
 
-// MARK: - Candidates (UNCONFIRMED)
+// MARK: - Candidates
 
-/// `transform` is nil for ids with no hypothesis (label "unknown", candidate value nil).
+/// How far a candidate formula has been checked against a reference scanner (Car Scanner).
+public enum ConsultIIConfidence: String, Sendable, Equatable, CaseIterable {
+    /// Matched Car Scanner with the engine running.
+    case confirmed
+    /// Formula believed right but only a trivial value (e.g. 0 km/h) has been seen: verify on a drive.
+    case verifyOnDrive
+    /// Likely but not checked. Only reaches the dashboard when the user picks it (labelled "(unconfirmed)").
+    case unconfirmed
+
+    public var text: String {
+        switch self {
+        case .confirmed: "confirmed"
+        case .verifyOnDrive: "verify on drive"
+        case .unconfirmed: "unconfirmed"
+        }
+    }
+}
+
+/// What a Consult id carries. Only `.value` rows have a numeric conversion.
+public enum ConsultIIKind: String, Sendable, Equatable, CaseIterable {
+    /// Numeric value with a formula (see `confidence`).
+    case value
+    /// Status/switch bit-flag word: shown as hex + binary, no names.
+    case bitFlags
+    /// Static information, read once per session.
+    case staticInfo
+    /// Meaning not known: raw only.
+    case unknown
+}
+
+/// Live screen grouping.
+public enum ConsultIILiveSection: String, Sendable, Equatable, CaseIterable {
+    case confirmed, unconfirmed, raw
+
+    public var title: String {
+        switch self {
+        case .confirmed: "Confirmed"
+        case .unconfirmed: "Unconfirmed"
+        case .raw: "Raw (bit flags, static, unknown)"
+        }
+    }
+}
+
+/// `transform` is nil for ids with no hypothesis (candidate value nil).
 public struct ConsultIICandidate: Sendable {
     public let id: UInt16
     public let label: String
     public let unit: String
     public let transform: (@Sendable (Int) -> Double)?
+    public let confidence: ConsultIIConfidence
+    public let kind: ConsultIIKind
 
-    public init(id: UInt16, label: String, unit: String, transform: (@Sendable (Int) -> Double)?) {
+    public init(id: UInt16, label: String, unit: String, transform: (@Sendable (Int) -> Double)?,
+                confidence: ConsultIIConfidence = .unconfirmed, kind: ConsultIIKind? = nil) {
         self.id = id
         self.label = label
         self.unit = unit
         self.transform = transform
+        self.confidence = confidence
+        self.kind = kind ?? (transform == nil ? .unknown : .value)
     }
 
     public func value(_ raw: Int) -> Double? { transform?(raw) }
+
+    /// Confirmed = value confirmed or verify-on-drive; Unconfirmed = value unconfirmed; Raw = everything else.
+    public var section: ConsultIILiveSection {
+        guard kind == .value else { return .raw }
+        return confidence == .unconfirmed ? .unconfirmed : .confirmed
+    }
 }
 
 public enum ConsultIICandidates {
     /// Polled every cycle, in this order.
     public static let fastIDs: [UInt16] = [0x1201, 0x1101, 0x1103, 0x1102, 0x1209]
     /// Polled every 5th cycle (cycles 0, 5, 10, ...), after the fast ids, in this order.
-    public static let slowIDs: [UInt16] = [0x110D, 0x1123, 0x1124, 0x1118, 0x1119, 0x1204,
-                                           0x1100, 0x1120, 0x1140, 0x1200, 0x1220, 0x1300, 0x1302,
-                                           0x1108, 0x120F, 0x1210]
-    public static var pollIDs: [UInt16] { fastIDs + slowIDs }
+    public static let slowIDs: [UInt16] = valueSlowIDs + unconfirmedIDs + unknownIDs + bitFlagIDs
+    /// Read once per session (in cycle 0, after the fast and slow ids).
+    public static let staticIDs: [UInt16] = [0x1100, 0x1120, 0x1140, 0x1200, 0x1220, 0x1300]
+    /// Every id the live screen reads, in row order.
+    public static var pollIDs: [UInt16] { fastIDs + slowIDs + staticIDs }
 
-    private static func known(_ id: UInt16, _ label: String, _ unit: String,
+    static let valueSlowIDs: [UInt16] = [0x110D, 0x1123, 0x1124, 0x1125, 0x1126, 0x1147, 0x1148, 0x1150,
+                                         0x1204, 0x1206, 0x1207, 0x1208, 0x121B, 0x121C,
+                                         0x120D, 0x120E, 0x120F, 0x1210, 0x1221, 0x1222]
+    static let unconfirmedIDs: [UInt16] = [0x1118, 0x1119, 0x1108, 0x1110]
+    static let unknownIDs: [UInt16] = [0x1106, 0x112D, 0x112E]
+    public static let bitFlagIDs: [UInt16] = [0x1302, 0x1303, 0x1304, 0x1305, 0x1306, 0x1307, 0x1308,
+                                              0x130A, 0x130B, 0x130F]
+
+    private static func known(_ id: UInt16, _ label: String, _ unit: String, _ confidence: ConsultIIConfidence,
                               _ f: @escaping @Sendable (Int) -> Double) -> ConsultIICandidate {
-        ConsultIICandidate(id: id, label: label, unit: unit, transform: f)
+        ConsultIICandidate(id: id, label: label, unit: unit, transform: f, confidence: confidence)
     }
 
-    /// Client hypotheses, keyed by id. Every polled id has an entry.
+    /// Formulas keyed by id (client numbers from Car Scanner in the comments). Every polled id has an entry.
     public static let all: [UInt16: ConsultIICandidate] = {
         var table: [UInt16: ConsultIICandidate] = [:]
-        for id in fastIDs + slowIDs {
-            table[id] = ConsultIICandidate(id: id, label: "unknown", unit: "", transform: nil)
+        for id in unknownIDs {
+            table[id] = ConsultIICandidate(id: id, label: "unknown", unit: "", transform: nil, kind: .unknown)
         }
-        let list = [
-            known(0x1201, "Engine speed", "rpm") { Double($0) * 10 },
-            known(0x1101, "Coolant temp", "C") { Double($0) - 50 },
-            known(0x1103, "Battery voltage", "V") { Double($0) * 0.08 },
-            known(0x1102, "Vehicle speed", "km/h") { Double($0) },
-            known(0x110D, "Intake air temp", "C") { Double($0) - 50 },
-            known(0x1123, "A/F alpha B1", "%") { Double($0) },
-            known(0x1124, "A/F alpha B2", "%") { Double($0) },
-            known(0x1118, "O2 sensor B1", "mV") { Double($0) * 10 },
-            known(0x1119, "O2 sensor B2", "mV") { Double($0) * 10 },
-            known(0x1204, "MAF voltage", "V") { Double($0) * 0.005 },
+        for id in bitFlagIDs {
+            table[id] = ConsultIICandidate(id: id, label: "bit flags", unit: "", transform: nil, kind: .bitFlags)
+        }
+        for id in staticIDs {
+            table[id] = ConsultIICandidate(id: id, label: "static", unit: "", transform: nil, kind: .staticInfo)
+        }
+        let list: [ConsultIICandidate] = [
+            // Confirmed against Car Scanner.
+            known(0x1201, "Engine speed", "rpm", .confirmed) { Double($0) * 12.5 },             // 69 -> 862.5
+            known(0x1101, "Coolant temp", "C", .confirmed) { Double($0) - 50 },                 // 129 -> 79
+            known(0x1103, "Battery voltage", "V", .confirmed) { Double($0) * 0.08 },            // 175 -> 14.0
+            known(0x1204, "MAF voltage", "V", .confirmed) { Double($0) * 0.005 },               // 330 -> 1.65
+            known(0x1209, "MAF air flow", "g/s", .confirmed) { Double($0) * 0.01 },             // 868 -> 8.68
+            known(0x1206, "Injection pulse #1", "ms", .confirmed) { Double($0) * 0.01 },        // 342 -> 3.42
+            known(0x1207, "Injection pulse #2", "ms", .confirmed) { Double($0) * 0.01 },        // 343 -> 3.43
+            known(0x1208, "Base injection", "ms", .confirmed) { Double($0) / 2048 },            // 12629 -> 6.17
+            known(0x121B, "Base inj. high threshold", "ms", .confirmed) { Double($0) / 2048 },  // 9175 -> 4.48
+            known(0x121C, "Base inj. low threshold", "ms", .confirmed) { Double($0) / 2048 },   // 11346 -> 5.54
+            known(0x120D, "Accel pedal sensor 1", "V", .confirmed) { Double($0) * 0.005 },      // 101 -> 0.505
+            known(0x120E, "Accel pedal sensor 2", "V", .confirmed) { Double($0) * 0.005 },      // 102 -> 0.51
+            known(0x120F, "Throttle sensor 1", "V", .confirmed) { Double($0) * 0.005 },         // 138 -> 0.69
+            known(0x1210, "Throttle sensor 2", "V", .confirmed) { Double($0) * 0.005 },         // 123 -> 0.615
+            known(0x1221, "Lowest MAF voltage", "V", .confirmed) { Double($0) * 0.005 },        // 276 -> 1.38
+            known(0x1222, "Highest MAF voltage", "V", .confirmed) { Double($0) * 0.005 },       // 294 -> 1.47
+            known(0x1123, "Short fuel trim B1", "%", .confirmed) { Double($0) - 100 },          // 95 -> -5
+            known(0x1124, "Short fuel trim B2", "%", .confirmed) { Double($0) - 100 },
+            known(0x1125, "Long fuel trim B1", "%", .confirmed) { Double($0) - 100 },           // 93 -> -7
+            known(0x1126, "Long fuel trim B2", "%", .confirmed) { Double($0) - 100 },           // 94 -> -6
+            known(0x1147, "Lowest STFT B1", "%", .confirmed) { Double($0) - 100 },              // 75 -> -25
+            known(0x1148, "Highest STFT B1", "%", .confirmed) { Double($0) - 100 },             // 125 -> 25
+            known(0x1150, "O2 heater duty", "%", .confirmed) { Double($0) * 10 },               // 11 -> 110
+            known(0x110D, "Idle RPM setpoint", "rpm", .confirmed) { Double($0) * 12.5 },        // 66 -> 825
+            // Only 0 seen so far.
+            known(0x1102, "Vehicle speed", "km/h", .verifyOnDrive) { Double($0) },
+            // Likely, not yet confirmed.
+            known(0x1118, "O2 sensor 1 B1", "V", .unconfirmed) { Double($0) * 0.01 },
+            known(0x1119, "O2 sensor 1 B2", "V", .unconfirmed) { Double($0) * 0.01 },
+            known(0x1108, "Ignition timing (raw)", "", .unconfirmed) { Double($0) },
+            known(0x1110, "Idle corr. / EVAP (raw)", "", .unconfirmed) { Double($0) },
         ]
         for c in list { table[c.id] = c }
         return table
@@ -165,6 +256,22 @@ public enum ConsultIICandidates {
 
     public static func candidate(for id: UInt16) -> ConsultIICandidate {
         all[id] ?? ConsultIICandidate(id: id, label: "unknown", unit: "", transform: nil)
+    }
+
+    /// "0x20BF" style value as 16-bit binary groups: "0010 0000 1011 1111" (width follows the hex length).
+    public static func binary(hex: String) -> String {
+        guard !hex.isEmpty, let v = UInt64(hex, radix: 16) else { return "" }
+        let bits = max(4, hex.count * 4)
+        var s = String(v, radix: 2)
+        s = String(repeating: "0", count: max(0, bits - s.count)) + s
+        var groups: [String] = []
+        var i = s.startIndex
+        while i < s.endIndex {
+            let j = s.index(i, offsetBy: 4, limitedBy: s.endIndex) ?? s.endIndex
+            groups.append(String(s[i..<j]))
+            i = j
+        }
+        return groups.joined(separator: " ")
     }
 }
 
@@ -176,17 +283,20 @@ public struct ConsultIIRow: Sendable, Identifiable, Equatable {
     public var rawHex: String
     public var rawDecimal: Int?
     public var label: String
-    /// UNCONFIRMED candidate value (nil when unknown or not yet read).
+    /// Candidate value (nil when unknown or not yet read). Trust level in `confidence`.
     public var candidateValue: Double?
     public var unit: String
+    public var confidence: ConsultIIConfidence
     public var lastUpdate: Date?
     public var sampleCount: Int
     /// "waiting", "ok", "no reply", "rejected", "invalid".
     public var status: String
 
     public init(id: UInt16, rawHex: String = "", rawDecimal: Int? = nil, label: String, candidateValue: Double? = nil,
-                unit: String, lastUpdate: Date? = nil, sampleCount: Int = 0, status: String = "waiting") {
+                unit: String, lastUpdate: Date? = nil, sampleCount: Int = 0, status: String = "waiting",
+                confidence: ConsultIIConfidence = .unconfirmed) {
         self.id = id
+        self.confidence = confidence
         self.rawHex = rawHex
         self.rawDecimal = rawDecimal
         self.label = label
@@ -199,6 +309,12 @@ public struct ConsultIIRow: Sendable, Identifiable, Equatable {
 
     /// "1201".
     public var idHex: String { ConsultIIHex.id(id) }
+
+    /// What this id carries (value / bit flags / static / unknown).
+    public var kind: ConsultIIKind { ConsultIICandidates.candidate(for: id).kind }
+
+    /// Raw data as binary groups ("" until the first reply).
+    public var rawBinary: String { ConsultIICandidates.binary(hex: rawHex) }
 }
 
 public enum ConsultIIState: Sendable, Equatable {
@@ -249,14 +365,32 @@ public actor ConsultIISession {
     /// "22" + id + "1" (trailing 1 = expected reply count).
     public static func pollCommand(_ id: UInt16) -> String { "22" + ConsultIIHex.id(id) + "1" }
 
-    /// Ids polled in cycle `cycle` (0-based), in order.
+    /// Ids polled in cycle `cycle` (0-based), in order, with the default (live screen) lists.
     public static func pollIDs(cycle: Int) -> [UInt16] {
-        cycle % slowEvery == 0 ? ConsultIICandidates.fastIDs + ConsultIICandidates.slowIDs
-                               : ConsultIICandidates.fastIDs
+        pollIDs(cycle: cycle, fast: ConsultIICandidates.fastIDs, slow: ConsultIICandidates.slowIDs,
+                once: ConsultIICandidates.staticIDs)
+    }
+
+    /// Fast ids every cycle; slow ids every `slowEvery`th cycle; `once` ids only in cycle 0 (not repeated).
+    public static func pollIDs(cycle: Int, fast: [UInt16], slow: [UInt16], once: [UInt16]) -> [UInt16] {
+        guard cycle % slowEvery == 0 else { return fast }
+        var ids = fast + slow
+        if cycle == 0 {
+            for id in once where !ids.contains(id) { ids.append(id) }
+        }
+        return ids
     }
 
     private let transport: any OBDTransport
     private let time: any TimeSource
+    private var fastIDs: [UInt16]
+    private var slowIDs: [UInt16]
+    private let onceIDs: [UInt16]
+    private var orderedIDs: [UInt16] {
+        var ids = fastIDs + slowIDs
+        for id in onceIDs where !ids.contains(id) { ids.append(id) }
+        return ids
+    }
     private let requestTimeout: Duration
     private let openTimeout: Duration
 
@@ -277,15 +411,22 @@ public actor ConsultIISession {
     private var waitToken = 0
 
     /// `transport.inbound` is single-consumer: use one session per transport instance.
+    /// `fastIDs` are polled every cycle, `slowIDs` every `slowEvery`th cycle, `onceIDs` once per session
+    /// (cycle 0). Defaults: the full candidate list (live screen).
     public init(transport: any OBDTransport, time: any TimeSource = SystemTimeSource(),
-                requestTimeout: Duration = .seconds(2), openTimeout: Duration = .seconds(20)) {
+                requestTimeout: Duration = .seconds(2), openTimeout: Duration = .seconds(20),
+                fastIDs: [UInt16] = ConsultIICandidates.fastIDs, slowIDs: [UInt16] = ConsultIICandidates.slowIDs,
+                onceIDs: [UInt16] = ConsultIICandidates.staticIDs) {
         self.transport = transport
         self.time = time
+        self.fastIDs = fastIDs
+        self.slowIDs = slowIDs
+        self.onceIDs = onceIDs
         self.requestTimeout = requestTimeout
         self.openTimeout = openTimeout
         (updates, updatesCont) = AsyncStream.makeStream(of: [ConsultIIRow].self, bufferingPolicy: .bufferingNewest(1))
         (stateStream, stateCont) = AsyncStream.makeStream(of: ConsultIIState.self, bufferingPolicy: .bufferingNewest(8))
-        rowsByID = Self.freshRows()
+        rowsByID = Self.freshRows(fastIDs + slowIDs + onceIDs)
     }
 
     // MARK: Public API
@@ -293,7 +434,7 @@ public actor ConsultIISession {
     /// Opens the transport and starts init + polling in the background. Returns immediately.
     public func start() async {
         guard runTask == nil else { return }
-        rowsByID = Self.freshRows()
+        rowsByID = Self.freshRows(orderedIDs)
         updatesCont.yield(snapshot())
         setState(.connecting)
         runTask = Task { await self.run() }
@@ -306,9 +447,22 @@ public actor ConsultIISession {
         await task.value
     }
 
+    /// Replaces the poll lists (takes effect from the next cycle). New ids get fresh rows; existing rows are kept.
+    public func setPollIDs(fast: [UInt16], slow: [UInt16]) {
+        fastIDs = fast
+        slowIDs = slow
+        for id in fast + slow where rowsByID[id] == nil {
+            let c = ConsultIICandidates.candidate(for: id)
+            rowsByID[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit, confidence: c.confidence)
+        }
+    }
+
+    /// Current poll lists (fast, slow).
+    public func pollLists() -> (fast: [UInt16], slow: [UInt16]) { (fastIDs, slowIDs) }
+
     /// Rows in poll order.
     public func snapshot() -> [ConsultIIRow] {
-        ConsultIICandidates.pollIDs.compactMap { rowsByID[$0] }
+        orderedIDs.compactMap { rowsByID[$0] }
     }
 
     public func tableText() -> String {
@@ -317,18 +471,20 @@ public actor ConsultIISession {
 
     public static func tableText(_ rows: [ConsultIIRow]) -> String {
         func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s + " " : s + String(repeating: " ", count: n - s.count) }
-        var lines = ["UNCONFIRMED candidate values",
-                     pad("ID", 6) + pad("RAW HEX", 10) + pad("RAW DEC", 9) + pad("LABEL", 18) + "CANDIDATE"]
+        var lines = ["Consult II values (level per row: confirmed / verify on drive / unconfirmed)",
+                     pad("ID", 6) + pad("RAW HEX", 10) + pad("RAW DEC", 9) + pad("LABEL", 20) + pad("LEVEL", 17) + "VALUE"]
         for r in rows {
             let dec = r.rawDecimal.map(String.init) ?? "-"
             let hex = r.rawHex.isEmpty ? "-" : r.rawHex
             let value: String
             if let v = r.candidateValue {
                 value = String(format: "%.2f", v) + (r.unit.isEmpty ? "" : " " + r.unit)
+            } else if r.kind == .bitFlags, !r.rawHex.isEmpty {
+                value = r.rawBinary
             } else {
                 value = "-"
             }
-            lines.append(pad(r.idHex, 6) + pad(hex, 10) + pad(dec, 9) + pad(r.label, 18) + value
+            lines.append(pad(r.idHex, 6) + pad(hex, 10) + pad(dec, 9) + pad(r.label, 20) + pad(r.confidence.text, 17) + value
                          + (r.status == "ok" ? "" : "  (\(r.status))"))
         }
         return lines.joined(separator: "\n")
@@ -336,11 +492,11 @@ public actor ConsultIISession {
 
     // MARK: Run
 
-    private static func freshRows() -> [UInt16: ConsultIIRow] {
+    private static func freshRows(_ ids: [UInt16]) -> [UInt16: ConsultIIRow] {
         var rows: [UInt16: ConsultIIRow] = [:]
-        for id in ConsultIICandidates.pollIDs {
+        for id in ids {
             let c = ConsultIICandidates.candidate(for: id)
-            rows[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit)
+            rows[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit, confidence: c.confidence)
         }
         return rows
     }
@@ -464,7 +620,8 @@ public actor ConsultIISession {
         var cycle = 0
         var failures = 0
         while !Task.isCancelled {
-            for id in Self.pollIDs(cycle: cycle) {
+            let ids = Self.pollIDs(cycle: cycle, fast: fastIDs, slow: slowIDs, once: onceIDs)
+            for id in ids {
                 try Task.checkCancellation()
                 let raw = try await exchange(Self.pollCommand(id), timeout: requestTimeout)
                 if apply(id: id, raw: raw) { failures = 0 } else { failures += 1 }

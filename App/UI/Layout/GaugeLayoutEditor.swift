@@ -2,6 +2,7 @@
 // available / custom / unsupported sections. Every change is written to model.settings.layout immediately.
 import SwiftUI
 import PIDDecoding
+import ELM327
 import VehicleState
 
 struct GaugeLayoutEditor: View {
@@ -12,9 +13,13 @@ struct GaugeLayoutEditor: View {
 
     var body: some View {
         let settings = model.settings
-        let sections = GaugePickerLogic.sections(supported: model.diagnostics.supported,
-                                                 customPIDs: settings.session.customPIDs,
-                                                 layout: settings.layout)
+        // Consult II mode offers every Consult value with a numeric conversion (no custom PIDs); unconfirmed
+        // ones say "(unconfirmed)" in their name. The session polls whatever the layout uses.
+        let consult = settings.usesConsultSession
+        let sections = GaugePickerLogic.sections(supported: consult ? ConsultIIMetrics.supported : model.diagnostics.supported,
+                                                 customPIDs: consult ? [] : settings.session.customPIDs,
+                                                 layout: settings.layout,
+                                                 extraKeys: consult ? ConsultIIMetrics.extras.map(\.key) : [])
         List {
             Section("Flank cards") {
                 flankPicker("Left card", selection: settings.layout.left) { apply(GaugePickerLogic.settingLeft($0, in: model.settings.layout)) }
@@ -45,7 +50,7 @@ struct GaugeLayoutEditor: View {
             }
 
             if !sections.custom.isEmpty {
-                Section("Custom PIDs") {
+                Section(consult ? "Consult II values" : "Custom PIDs") {
                     ForEach(sections.custom) { row in gaugeRow(row, isOn: false) }
                 }
             }
@@ -101,8 +106,11 @@ struct GaugeLayoutEditor: View {
     }
 
     private func flankPicker(_ title: String, selection: MetricKey, set: @escaping (MetricKey) -> Void) -> some View {
-        let supported = model.diagnostics.supported
-        let custom = model.settings.session.customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
+        let consult = model.settings.usesConsultSession
+        let supported = consult ? ConsultIIMetrics.supported : model.diagnostics.supported
+        let custom: [MetricKey] = consult
+            ? ConsultIIMetrics.extras.map(\.key)
+            : model.settings.session.customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
         return Picker(title, selection: Binding(get: { selection }, set: set)) {
             ForEach(GaugePickerLogic.standardCandidates + custom, id: \.self) { key in
                 let info = MetricInfo.info(for: key, settings: model.settings)

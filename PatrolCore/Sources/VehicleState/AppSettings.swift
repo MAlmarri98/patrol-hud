@@ -97,11 +97,17 @@ public struct AppSettings: Sendable, Codable, Equatable {
         vehicleProtocol = try c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol) ?? .standardOBD2
     }
 
-    /// The single gate for the normal OBD-II session. Demo always runs (no adapter involved).
-    /// A Bluetooth session never runs in Consult II mode or while a diagnostics screen owns the adapter.
+    /// The single gate for the main (dashboard) session. Demo always runs (no adapter involved).
+    /// A Bluetooth session (OBD-II or Consult II) never runs while a diagnostics screen owns the adapter.
     public func allowsNormalSession(diagnosticsOwnsAdapter: Bool) -> Bool {
         if case .demo = transport { return true }
-        return vehicleProtocol == .standardOBD2 && !diagnosticsOwnsAdapter
+        return !diagnosticsOwnsAdapter
+    }
+
+    /// True when the main session is the read-only Consult II session (Bluetooth + Consult II protocol).
+    /// Demo always uses the simulated OBD-II session.
+    public var usesConsultSession: Bool {
+        transport == .bluetooth && vehicleProtocol == .nissanConsultII
     }
 
     public static let defaults = AppSettings(
