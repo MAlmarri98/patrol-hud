@@ -212,7 +212,7 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     await r.settle(2)
     let session = r.session
     let task = Task { () -> ClearDTCError? in
-        do { try await session.clearDTCs(confirmed: true); return nil } catch { return error }
+        do { try await session.clearDTCs(confirmed: true); return nil } catch let e as ClearDTCError { return e } catch { return nil }
     }
     await r.settle(5)
     #expect(await task.value == .engineRunning)
