@@ -34,10 +34,12 @@ struct GaugePickerLogicTests {
         let s = GaugePickerLogic.sections(supported: supported([.coolant, .voltage, .load, .throttle]),
                                           customPIDs: [], layout: small)
         #expect(keys(s.available) == [.standard(.throttle)])
-        #expect(s.available.allSatisfy { $0.isSupported && $0.isToggleEnabled })
+        let availableAllEnabled = s.available.allSatisfy { $0.isSupported && $0.isToggleEnabled }
+        #expect(availableAllEnabled)
         #expect(s.capabilitiesKnown)
         #expect(keys(s.unsupported).contains(.standard(.maf)))
-        #expect(s.unsupported.allSatisfy { !$0.isSupported && !$0.isToggleEnabled })
+        let unsupportedAllDisabled = s.unsupported.allSatisfy { !$0.isSupported && !$0.isToggleEnabled }
+        #expect(unsupportedAllDisabled)
         #expect(!keys(s.available).contains(.standard(.maf)))
     }
 
@@ -52,7 +54,8 @@ struct GaugePickerLogicTests {
         let a = try custom("Oil temp"), b = try custom("Off", enabled: false)
         let s = GaugePickerLogic.sections(supported: supported([.coolant]), customPIDs: [a, b], layout: small)
         #expect(keys(s.custom) == [.custom(a.id)])
-        #expect(s.custom.allSatisfy { $0.isSupported && $0.isToggleEnabled })
+        let customAllEnabled = s.custom.allSatisfy { $0.isSupported && $0.isToggleEnabled }
+        #expect(customAllEnabled)
         #expect(!keys(s.unsupported).contains(.custom(a.id)))
     }
 
@@ -60,7 +63,8 @@ struct GaugePickerLogicTests {
         let s = GaugePickerLogic.sections(supported: SupportedPIDs(), customPIDs: [], layout: small)
         #expect(!s.capabilitiesKnown)
         #expect(s.unsupported.isEmpty)
-        #expect(s.available.allSatisfy { $0.isSupported && $0.isToggleEnabled })
+        let availableAllEnabled = s.available.allSatisfy { $0.isSupported && $0.isToggleEnabled }
+        #expect(availableAllEnabled)
         #expect(s.available.count == 6) // 9 candidates minus 2 flanks minus 1 tile
     }
 
@@ -72,9 +76,12 @@ struct GaugePickerLogicTests {
         let s = GaugePickerLogic.sections(supported: supported(all), customPIDs: [c], layout: full)
         #expect(s.isFull)
         #expect(keys(s.available) == [.standard(.ltft1)])
-        #expect(s.available.allSatisfy { !$0.isToggleEnabled })
-        #expect(s.custom.allSatisfy { !$0.isToggleEnabled })
-        #expect(s.onDashboard.allSatisfy(\.isToggleEnabled))
+        let availableAllDisabled = s.available.allSatisfy { !$0.isToggleEnabled }
+        #expect(availableAllDisabled)
+        let customAllDisabled = s.custom.allSatisfy { !$0.isToggleEnabled }
+        #expect(customAllDisabled)
+        let onDashboardAllEnabled = s.onDashboard.allSatisfy(\.isToggleEnabled)
+        #expect(onDashboardAllEnabled)
         #expect(GaugePickerLogic.adding(.standard(.ltft1), to: full) == full)
     }
 
