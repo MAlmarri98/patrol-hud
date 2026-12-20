@@ -109,16 +109,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
+        timeout-minutes: 3
         run: |
           set -e
           LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
           xcodebuild -version
       - name: Install XcodeGen
+        timeout-minutes: 5
         run: brew install xcodegen
       - name: Generate project
+        timeout-minutes: 3
         run: xcodegen generate
       - name: Build for iOS simulator (CarPlay flag off, unsigned)
+        timeout-minutes: 15
         run: |
           set -o pipefail
           DEST="$(scripts/pick-simulator.sh)"
@@ -127,7 +131,8 @@ jobs:
           xcodebuild build -project PatrolHUD.xcodeproj -scheme PatrolHUD \
             -destination "$DEST" -derivedDataPath build/DerivedDemo \
             PATROL_CARPLAY=NO CODE_SIGNING_ALLOWED=NO
-      - name: Boot simulator, record video, capture screenshots
+      - name: Boot simulator and capture screenshots
+        timeout-minutes: 8
         run: |
           set -eu
           UDID="$(cat build-udid.txt)"
@@ -135,41 +140,84 @@ jobs:
           echo "App: $APP"
           BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
           echo "Bundle id: $BID"
+          echo "$BID" > build-bid.txt
           mkdir -p demo-out
           xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
+          # Poll for Booted state (up to 180 s) instead of the potentially hanging bootstatus -b.
+          BOOTED=0
+          for _ in $(seq 1 90); do
+            if xcrun simctl list devices | grep "$UDID" | grep -q "(Booted)"; then
+              BOOTED=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$BOOTED" -ne 1 ]; then
+            echo "Simulator $UDID did not reach Booted state within 180 s" >&2
+            xcrun simctl list devices >&2 || true
+            exit 1
+          fi
+          sleep 10
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" "$BID" -demoScenario driving -skipOnboarding
-          sleep 5
-          xcrun simctl io "$UDID" screenshot demo-out/driving.png
-          # Record ~40 s portrait video. Rotating to landscape is skipped: Simulator
-          # rotation via osascript/UI scripting is unreliable on headless runners.
-          xcrun simctl io "$UDID" recordVideo --codec h264 --force demo-out/driving.mov &
-          REC=$!
-          sleep 40
-          kill -INT "$REC"
-          wait "$REC" || true
-          # Other scenarios: terminate first, relaunch, wait, screenshot.
-          for SC in overheating lowVoltage; do
+          for SC in driving overheating lowVoltage; do
             xcrun simctl terminate "$UDID" "$BID" || true
             xcrun simctl launch "$UDID" "$BID" -demoScenario "$SC" -skipOnboarding
             sleep 6
             xcrun simctl io "$UDID" screenshot "demo-out/$SC.png"
           done
           ls -la demo-out
-      - name: Zip simulator app
+      - name: Record demo video
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
-          APP="$(find build/DerivedDemo/Build/Products -maxdepth 2 -name PatrolHUD.app -path '*iphonesimulator*' | head -n 1)"
-          ditto -c -k --keepParent "$APP" PatrolHUD-simulator.zip
+          set -eu
+          UDID="$(cat build-udid.txt)"
+          BID="$(cat build-bid.txt)"
+          mkdir -p demo-out
+          xcrun simctl terminate "$UDID" "$BID" || true
+          xcrun simctl launch "$UDID" "$BID" -demoScenario driving -skipOnboarding
+          sleep 5
+          # Record ~40 s portrait video. Rotating to landscape is skipped: Simulator
+          # rotation via osascript/UI scripting is unreliable on headless runners.
+          # set -m gives the background job its own process group so it receives SIGINT.
+          set -m
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force demo-out/driving.mov &
+          REC=$!
+          sleep 40
+          kill -INT "$REC" 2>/dev/null || true
+          # Wait up to 15 s for a clean finalize, then force kill. Never use bare wait.
+          for _ in $(seq 1 15); do
+            if ! kill -0 "$REC" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if kill -0 "$REC" 2>/dev/null; then
+            echo "recordVideo did not exit after SIGINT; sending SIGKILL" >&2
+            kill -9 "$REC" 2>/dev/null || true
+          fi
+          ls -la demo-out
+      - name: Zip simulator app
+        if: always()
+        timeout-minutes: 3
+        run: |
+          APP="$(find build/DerivedDemo/Build/Products -maxdepth 2 -name PatrolHUD.app -path '*iphonesimulator*' 2>/dev/null | head -n 1)"
+          if [ -n "$APP" ]; then
+            ditto -c -k --keepParent "$APP" PatrolHUD-simulator.zip
+          else
+            echo "No built app found; skipping zip" >&2
+          fi
       - name: Upload demo preview
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: demo-preview
           path: demo-out/
-          if-no-files-found: ignore
+          if-no-files-found: warn
       - name: Upload simulator app
+        if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: simulator-app
           path: PatrolHUD-simulator.zip
+          if-no-files-found: warn
