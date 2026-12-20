@@ -17,10 +17,10 @@ public enum RawRejection: Error, Sendable, Equatable {
     case writeService(UInt8), forbiddenAT(String), clearUseDedicatedFlow, malformed
 }
 
-/// Allowed OBD services: 01,02,03,05,06,07,09,0A,19,21,22. Rejected: 04 (use clear flow), 08,10,11,14,27,2E,2F,
+/// Allowed OBD services: 01,02,03,05,06,07,09,0A,19,1A,21,22,3E. Rejected: 04 (use clear flow), 08,10,11,14,27,2E,2F,
 /// 31,34-37,3B,3D and anything else. Rejected AT: ATPP* (EEPROM), ATBRD/ATBRT, ATMA/ATMR/ATMT, ATWM, ATPB.
 public enum RawCommandPolicy {
-    public static let allowedServices: Set<UInt8> = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x19, 0x21, 0x22]
+    public static let allowedServices: Set<UInt8> = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x19, 0x1A, 0x21, 0x22, 0x3E]
 
     static let forbiddenATPrefixes = ["ATPP", "ATBRD", "ATBRT", "ATMA", "ATMR", "ATMT", "ATWM", "ATPB"]
     static let reinitATPrefixes = ["ATZ", "ATWS", "ATE", "ATL", "ATS", "ATH", "ATCAF"]

@@ -67,6 +67,7 @@ struct DiagnosticsView: View {
                 Section("Tools") {
                     NavigationLink("Raw console") { RawConsoleView() }
                     NavigationLink("Custom PIDs") { CustomPIDListView() }
+                    NavigationLink("Nissan Consult II probe") { ConsultProbeView() }
                 }
                 .listRowBackground(palette.surface)
             }
