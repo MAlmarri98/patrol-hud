@@ -201,6 +201,62 @@ struct NegotiationMachineTests {
         #expect(r.final == .succeeded(.auto))
     }
 
+    @Test func zeroBitmapOnProtocol3FallsThroughTo5() {
+        let current = Box("")
+        let zero = Result<ELMResponse, ELMError>.success(.data([[0x41, 0x00, 0x00, 0x00, 0x00, 0x00]]))
+        var m = NegotiationMachine(remembered: nil)
+        var step = m.start()
+        var sent: [String] = []
+        while case .send(let c, _) = step, sent.count < 200 {
+            sent.append(c)
+            if c.hasPrefix("ATSP") { current.value = c }
+            let answer: Result<ELMResponse, ELMError>
+            switch c {
+            case "ATZ": answer = .success(.text("ELM327 v2.3"))
+            case "0100":
+                switch current.value {
+                case "ATSP3": answer = zero
+                case "ATSP5": answer = positive0100
+                default: answer = .success(.noData)
+                }
+            default: answer = ok
+            }
+            step = m.next(after: answer)
+        }
+        #expect(step == .succeeded(.kwpFast))
+        #expect(sent.filter { $0.hasPrefix("ATSP") } == ["ATSP0", "ATSP3", "ATSP4", "ATSP5"])
+        #expect(m.emptyBitmapProtocols == [.iso9141])
+    }
+
+    @Test func zeroBitmapOnRememberedProtocolRestartsWithAuto() {
+        let current = Box("")
+        let zero = Result<ELMResponse, ELMError>.success(.data([[0x41, 0x00, 0x00, 0x00, 0x00, 0x00]]))
+        let r = run(remembered: .iso9141) { c in
+            if c.hasPrefix("ATSP") { current.value = c }
+            switch c {
+            case "ATZ": return .success(.text("ELM327 v2.3"))
+            case "0100": return current.value == "ATSP0" ? positive0100 : zero
+            case "ATDPN": return .success(.text("A6"))
+            default: return ok
+            }
+        }
+        #expect(r.sent.contains("ATSP3"))
+        #expect(r.final == .succeeded(.can11_500))
+    }
+
+    @Test func allZeroBitmapsFailButReportCandidates() {
+        let zero = Result<ELMResponse, ELMError>.success(.data([[0x41, 0x00, 0x00, 0x00, 0x00, 0x00]]))
+        var m = NegotiationMachine(remembered: nil)
+        var step = m.start()
+        var n = 0
+        while case .send(let c, _) = step, n < 200 {
+            n += 1
+            step = m.next(after: c == "0100" ? zero : (c == "ATZ" ? .success(.text("v")) : ok))
+        }
+        guard case .failed = step else { Issue.record("expected failure"); return }
+        #expect(m.emptyBitmapProtocols.count == 7)
+    }
+
     @Test func rejectedATSP0Fails() {
         let r = run(remembered: nil) { c in
             c == "ATZ" ? .success(.text("v")) : (c == "ATSP0" ? .success(.unknownCommand) : ok)

@@ -25,6 +25,10 @@ public struct NegotiationMachine: Sendable {
     static let shortTimeout: Duration = .seconds(2)
     static let resetTimeout: Duration = .milliseconds(1500)
 
+    /// Fallback protocols (3-9) that answered 0100 with a valid but all-zero bitmap. They are NOT working
+    /// protocols; the session may probe them directly when nothing better is found.
+    public private(set) var emptyBitmapProtocols: [OBDProtocol] = []
+
     private let remembered: OBDProtocol?
     private var useRemembered: Bool
     private var stage: Stage = .initCommand(0)
@@ -47,8 +51,15 @@ public struct NegotiationMachine: Sendable {
         .send(Self.initCommands[index], timeout: index == 0 ? Self.resetTimeout : Self.shortTimeout)
     }
 
+    /// A protocol only works when 0100 returns a NONZERO supported-PID bitmap.
     private static func isPositive(_ response: ELMResponse) -> Bool {
         guard case .data(let lines) = response else { return false }
+        return lines.contains { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x00 && $0[2..<6].contains { $0 != 0 } }
+    }
+
+    /// 0100 answered, but with an all-zero bitmap.
+    private static func isEmptyBitmap(_ response: ELMResponse) -> Bool {
+        guard case .data(let lines) = response, !isPositive(response) else { return false }
         return lines.contains { $0.count >= 2 && $0[0] == 0x41 && $0[1] == 0x00 }
     }
 
@@ -138,6 +149,9 @@ public struct NegotiationMachine: Sendable {
             if let response, Self.isPositive(response), let proto = OBDProtocol(rawValue: n) {
                 stage = .done
                 return .succeeded(proto)
+            }
+            if let response, Self.isEmptyBitmap(response), let proto = OBDProtocol(rawValue: n) {
+                emptyBitmapProtocols.append(proto)
             }
             return fallback(from: n + 1)
         }

@@ -23,6 +23,11 @@ public struct SupportedPIDs: Sendable, Equatable, Codable {
         }
     }
 
+    /// Marks a single PID as supported (used when a PID answered a direct probe).
+    public mutating func insert(_ code: UInt8) {
+        codes.insert(code)
+    }
+
     /// Mode 01 support for `code`.
     public func supports(_ code: UInt8) -> Bool {
         codes.contains(code)

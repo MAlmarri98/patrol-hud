@@ -301,4 +301,106 @@ struct OBDSessionTests {
         #expect(refusal == .engineRunning)
         #expect(!transport.sent.contains("04"))
     }
+
+    // MARK: Negotiation recovery (real-car bug: all-zero 0100 bitmap)
+
+    private static let realBitmap = "41 00 BE 1F A8 13"
+    private static let zeroBitmap = "41 00 00 00 00 00"
+
+    /// Common answers once a protocol works.
+    private static func carReply(_ cmd: String, atdpn: String) -> [[UInt8]]? {
+        let r = MockTransport.reply
+        switch cmd {
+        case "ATZ": return r("ELM327 v2.3")
+        case "ATDPN": return r(atdpn)
+        case "ATRV": return r("12.6V")
+        case "0120": return r("41 20 00 00 00 00")
+        case "010C": return r("41 0C 1A F8")
+        case "010D": return r("41 0D 32")
+        case "0105": return r("41 05 69")
+        default:
+            if cmd.hasPrefix("AT") { return r("OK") }
+            return r("NO DATA")
+        }
+    }
+
+    @Test func zeroBitmapOnProtocol3FallsThroughTo5AndIsRemembered() async {
+        let current = Box("")
+        let transport = MockTransport { cmd in
+            if cmd.hasPrefix("ATSP") { current.value = cmd }
+            if cmd == "0100" {
+                switch current.value {
+                case "ATSP3": return MockTransport.reply(Self.zeroBitmap)
+                case "ATSP5": return MockTransport.reply(Self.realBitmap)
+                default: return MockTransport.reply("UNABLE TO CONNECT")
+                }
+            }
+            return Self.carReply(cmd, atdpn: "5")
+        }
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        let ok = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
+        await session.stop()
+        collector.cancel()
+        #expect(ok)
+        let all = events.value
+        #expect(all.contains { if case .protocolLearned(.kwpFast) = $0 { return true } else { return false } })
+        #expect(!all.contains { if case .protocolLearned(.iso9141) = $0 { return true } else { return false } })
+        #expect(transport.sent.contains("ATDPN"))
+        let diagnosed = all.contains { if case .diagnostics(let d) = $0 { return d.protocolDescription?.contains("ATDPN 5") == true } else { return false } }
+        #expect(diagnosed)
+    }
+
+    @Test func staleRememberedProtocolRecoversInSameSession() async {
+        let current = Box("")
+        let transport = MockTransport { cmd in
+            if cmd.hasPrefix("ATSP") { current.value = cmd }
+            if cmd == "0100" {
+                return current.value == "ATSP0" ? MockTransport.reply(Self.realBitmap) : MockTransport.reply("NO DATA")
+            }
+            return Self.carReply(cmd, atdpn: "A6")
+        }
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(rememberedProtocol: .kwpFast), time: time)
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        let ok = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
+        let sent = transport.sent
+        await session.stop()
+        collector.cancel()
+        #expect(ok)
+        #expect(sent.filter { $0 == "ATZ" }.count == 2)   // one restart inside the same negotiation, no reconnect
+        #expect(transport.openCount == 1)
+        if let a = sent.firstIndex(of: "ATSP5"), let b = sent.firstIndex(of: "ATSP0") { #expect(a < b) } else {
+            Issue.record("expected ATSP5 then ATSP0: \(sent)")
+        }
+        #expect(events.value.contains { if case .protocolLearned(.can11_500) = $0 { return true } else { return false } })
+    }
+
+    @Test func directProbeWorksWhenEveryBitmapIsZero() async {
+        let transport = MockTransport { cmd in
+            if cmd == "0100" { return MockTransport.reply(Self.zeroBitmap) }
+            return Self.carReply(cmd, atdpn: "3")
+        }
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        let ok = await waitUntil(time, transport) {
+            Self.hasSample(events.value, .rpm, value: 1726) && Self.hasSample(events.value, .speed, value: 50)
+        }
+        let sent = transport.sent
+        await session.stop()
+        collector.cancel()
+        #expect(ok)
+        #expect(sent.contains("010C") && sent.contains("010D"))
+        #expect(transport.openCount == 1)
+        // Direct-probe results are never remembered as a learned protocol.
+        #expect(!events.value.contains { if case .protocolLearned = $0 { return true } else { return false } })
+    }
 }

@@ -39,6 +39,8 @@ public actor OBDSession {
         case success(OBDProtocol)
         case adapterSilent(String)
         case noECU(String)
+        /// Every protocol failed, but these answered 0100 with an all-zero bitmap (probe PIDs directly).
+        case emptyBitmap([OBDProtocol])
         case cancelled
     }
 
@@ -71,6 +73,11 @@ public actor OBDSession {
     private var transportOpen = false
 
     private var currentProtocol: OBDProtocol?
+    /// Protocol in use after a direct-probe fallback (never remembered). Only used for timeouts and headers.
+    private var probedProtocol: OBDProtocol?
+    /// A remembered protocol failed: ignore it (and settings.rememberedProtocol) until another one works.
+    private var rememberedForgotten = false
+    private var lastATDPN: String?
     private var supportedCache: SupportedPIDs?
     private var diag = Diagnostics()
     private var meter = SampleRateMeter()
@@ -247,6 +254,7 @@ public actor OBDSession {
                 supported = cached
             } else {
                 emit(.state(.initializing(diag.adapterName ?? "adapter")))
+                var directFound: SupportedPIDs?
                 switch await negotiate() {
                 case .cancelled:
                     break outer
@@ -265,27 +273,52 @@ public actor OBDSession {
                     if !(await pause(delay)) { break outer }
                     continue outer
                 case .success(let proto):
+                    rememberedForgotten = false
+                    probedProtocol = nil
                     if proto != .auto, proto != currentProtocol { emit(.protocolLearned(proto)) }
                     if proto != .auto { currentProtocol = proto }
-                    diag.protocolDescription = Self.describe(proto == .auto ? (currentProtocol ?? .auto) : proto)
+                    setProtocolDescription(proto == .auto ? (currentProtocol ?? .auto) : proto)
+                case .emptyBitmap(let candidates):
+                    note("no protocol returned a PID bitmap, probing PIDs directly", level: .warning)
+                    currentProtocol = nil
+                    emit(.state(.discovering))
+                    directFound = await directProbeAcrossProtocols(candidates)
+                    if directFound == nil {
+                        if Task.isCancelled { break outer }
+                        if linkDown {
+                            await closeTransport()
+                            needOpen = true
+                            if !(await reconnectWait()) { break outer }
+                        } else {
+                            let delay = backoff.nextDelay()
+                            emit(.state(.waitingForECU(retryIn: delay)))
+                            if !(await pause(delay)) { break outer }
+                        }
+                        continue outer
+                    }
                 }
 
-                emit(.state(.discovering))
-                guard let found = await discover() else {
-                    if Task.isCancelled { break outer }
-                    if linkDown {
-                        await closeTransport()
-                        needOpen = true
-                        if !(await reconnectWait()) { break outer }
-                    } else {
-                        let delay = backoff.nextDelay()
-                        emit(.state(.waitingForECU(retryIn: delay)))
-                        if !(await pause(delay)) { break outer }
+                if let direct = directFound {
+                    supported = direct
+                    supportedCache = direct
+                } else {
+                    emit(.state(.discovering))
+                    guard let found = await discover() else {
+                        if Task.isCancelled { break outer }
+                        if linkDown {
+                            await closeTransport()
+                            needOpen = true
+                            if !(await reconnectWait()) { break outer }
+                        } else {
+                            let delay = backoff.nextDelay()
+                            emit(.state(.waitingForECU(retryIn: delay)))
+                            if !(await pause(delay)) { break outer }
+                        }
+                        continue outer
                     }
-                    continue outer
+                    supported = found
+                    supportedCache = found
                 }
-                supported = found
-                supportedCache = found
             }
             skipNegotiation = false
             diag.supported = supported
@@ -371,8 +404,10 @@ public actor OBDSession {
     // MARK: Negotiation
 
     private func negotiate() async -> NegotiationResult {
-        var machine = NegotiationMachine(remembered: currentProtocol ?? settings.rememberedProtocol)
+        let remembered = rememberedForgotten ? nil : (currentProtocol ?? settings.rememberedProtocol)
+        var machine = NegotiationMachine(remembered: remembered)
         var step = machine.start()
+        lastATDPN = nil
         var fatal = false
         var silent = false
         var announced = false
@@ -380,10 +415,19 @@ public actor OBDSession {
             if Task.isCancelled { return .cancelled }
             switch step {
             case .succeeded(let proto):
+                if lastATDPN == nil { await queryATDPN() }
+                if let remembered, remembered != .auto, proto != remembered { currentProtocol = nil }
                 return .success(proto)
             case .failed(let reason):
                 if Task.isCancelled { return .cancelled }
-                return (fatal || silent) ? .adapterSilent(reason) : .noECU(reason)
+                // A remembered protocol that did not lead to a working link is forgotten.
+                if let remembered, remembered != .auto {
+                    rememberedForgotten = true
+                    currentProtocol = nil
+                }
+                if fatal || silent { return .adapterSilent(reason) }
+                if !machine.emptyBitmapProtocols.isEmpty { return .emptyBitmap(machine.emptyBitmapProtocols) }
+                return .noECU(reason)
             case .send(let command, let timeout):
                 if command == "0100", !announced {
                     announced = true
@@ -400,14 +444,65 @@ public actor OBDSession {
                         break
                     }
                 } else if case .success(let reply) = result, command == "ATDPN" {
-                    note("ATDPN: \(reply.raw.replacingOccurrences(of: "\n", with: " "))", level: .info)
+                    recordATDPN(reply.raw)
                 }
                 step = machine.next(after: result.map { $0.response })
             }
         }
     }
 
+    private func queryATDPN() async {
+        if case .success(let reply) = await ask("ATDPN", .seconds(2)) { recordATDPN(reply.raw) }
+    }
+
+    private func recordATDPN(_ raw: String) {
+        let text = raw.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        note("ATDPN: \(text)", level: .info)
+        if !text.isEmpty { lastATDPN = text }
+    }
+
+    private func setProtocolDescription(_ proto: OBDProtocol) {
+        var text = Self.describe(proto)
+        if let atdpn = lastATDPN { text += " [ATDPN \(atdpn)]" }
+        diag.protocolDescription = text
+    }
+
     // MARK: Discovery
+
+    private static let directProbePIDs: [UInt8] = [0x0C, 0x0D, 0x05, 0x04, 0x11, 0x0F, 0x10, 0x0E, 0x06, 0x07, 0x42]
+
+    /// Last resort when no protocol returns a PID bitmap: ask for common PIDs one by one on each candidate
+    /// protocol. Any valid answer marks that PID supported. The protocol is NOT remembered.
+    private func directProbeAcrossProtocols(_ candidates: [OBDProtocol]) async -> SupportedPIDs? {
+        for proto in candidates {
+            if Task.isCancelled || linkDown { return nil }
+            guard case .success(let set) = await ask("ATSP\(proto.rawValue)", .seconds(2)), set.response == .ok else { continue }
+            probedProtocol = proto
+            var supported = SupportedPIDs()
+            var first = true
+            for code in Self.directProbePIDs {
+                if Task.isCancelled || linkDown { return nil }
+                let timeout = (first && proto.isKLine) ? max(proto.initTimeout, .seconds(10)) : proto.requestTimeout
+                first = false
+                guard case .success(let reply) = await ask("01" + Self.hex(code), timeout),
+                      case .data(let lines) = reply.response else { continue }
+                if lines.contains(where: { $0.count >= 3 && $0[0] == 0x41 && $0[1] == code }) {
+                    supported.insert(code)
+                }
+            }
+            if !supported.isEmpty {
+                setProtocolDescription(proto)
+                note("direct probe found PIDs on protocol \(proto.rawValue)", level: .info)
+                await queryATDPN()
+                setProtocolDescription(proto)
+                return supported
+            }
+        }
+        probedProtocol = nil
+        diag.lastError = "no PIDs answered direct probe"
+        return nil
+    }
 
     private func discover() async -> SupportedPIDs? {
         if case .success(let reply) = await ask("ATI", .seconds(2)) {
@@ -420,7 +515,9 @@ public actor OBDSession {
         var base: UInt8 = 0x00
         while true {
             if Task.isCancelled { return nil }
-            let result = await ask("01" + Self.hex(base), .seconds(5))
+            let proto = currentProtocol ?? probedProtocol ?? .auto
+            let first = base == 0x00
+            let result = await ask("01" + Self.hex(base), (first && proto.isKLine) ? .seconds(10) : .seconds(5))
             guard case .success(let reply) = result else { return nil }
             guard case .data(let lines) = reply.response else { break }
             for line in lines where line.count >= 6 && line[0] == 0x41 && line[1] == base {
@@ -534,7 +631,7 @@ public actor OBDSession {
     }
 
     private func poll(_ item: PollItem) async -> PollResult {
-        let proto = currentProtocol ?? .auto
+        let proto = currentProtocol ?? probedProtocol ?? .auto
         var headerSet = false
         if let header = item.header {
             let set = await ask("ATSH" + header, .seconds(2))
@@ -663,7 +760,7 @@ public actor OBDSession {
     }
 
     private func execute(_ kind: JobKind) async -> JobResult {
-        let proto = currentProtocol ?? .auto
+        let proto = currentProtocol ?? probedProtocol ?? .auto
         switch kind {
         case .dtc:
             var stored: [DTC] = []
