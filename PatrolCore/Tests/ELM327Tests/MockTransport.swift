@@ -64,6 +64,28 @@ func pump(_ time: ManualTimeSource, seconds: Double, step: Double = 0.1,
     return await until()
 }
 
+/// Like `pump`, but only advances virtual time on iterations where the transport saw no new traffic during the
+/// real-time yield. That keeps virtual request timeouts from firing while a reply is still hopping between
+/// actors on a slow runner. Idle sessions (only sleeping) still advance every iteration.
+@discardableResult
+func pumpSession(_ time: ManualTimeSource, _ transport: MockTransport, seconds: Double, step: Double = 0.05,
+                 until: @Sendable () async -> Bool) async -> Bool {
+    var t = 0.0
+    var lastSent = -1
+    while t < seconds {
+        if await until() { return true }
+        let sent = transport.sent.count
+        if sent == lastSent || lastSent < 0 {
+            await time.advance(by: .milliseconds(Int(step * 1000)))
+            t += step
+        }
+        lastSent = sent
+        for _ in 0..<5 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+    return await until()
+}
+
 final class LogBox: LogSink, @unchecked Sendable {
     private let lock = NSLock()
     private var _entries: [LogEntry] = []

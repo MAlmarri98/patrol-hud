@@ -165,13 +165,10 @@ struct OBDSessionTests {
         }
     }
 
-    private func waitUntil(timeout: Double = 10, _ condition: @Sendable () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return condition()
+    /// Drives the session on virtual time (no wall-clock deadlines) until the condition holds.
+    private func waitUntil(_ time: ManualTimeSource, _ transport: MockTransport, seconds: Double = 120,
+                           _ condition: @Sendable () -> Bool) async -> Bool {
+        await pumpSession(time, transport, seconds: seconds) { condition() }
     }
 
     private static func hasSample(_ events: [SessionEvent], _ id: MetricID, value: Double, tolerance: Double = 0.01) -> Bool {
@@ -183,12 +180,13 @@ struct OBDSessionTests {
 
     @Test func connectsLearnsProtocolAndPolls() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
 
-        let ok = await waitUntil {
+        let ok = await waitUntil(time, transport) {
             let e = events.value
             return Self.hasSample(e, .rpm, value: 1726) && Self.hasSample(e, .coolant, value: 65)
         }
@@ -214,12 +212,14 @@ struct OBDSessionTests {
 
     @Test func neverPollsUnsupportedPIDs() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
-        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
-        try? await Task.sleep(for: .milliseconds(300))
+        _ = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
+        // Keep polling for 10 more virtual seconds; the unsupported PIDs must still never be sent.
+        await pumpSession(time, transport, seconds: 10) { false }
         await session.stop()
         collector.cancel()
 
@@ -230,12 +230,13 @@ struct OBDSessionTests {
 
     @Test func repeatedNoDataDemotesPID() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
 
-        let ok = await waitUntil(timeout: 20) {
+        let ok = await waitUntil(time, transport) {
             events.value.contains { if case .unsupported(.standard(.load)) = $0 { return true } else { return false } }
         }
         await session.stop()
@@ -247,11 +248,12 @@ struct OBDSessionTests {
 
     @Test func rememberedProtocolIsUsed() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings(rememberedProtocol: .kwpFast))
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(rememberedProtocol: .kwpFast), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
-        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        _ = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
         await session.stop()
         collector.cancel()
         #expect(transport.sent.contains("ATSP5"))
@@ -259,11 +261,12 @@ struct OBDSessionTests {
 
     @Test func rawWriteServiceIsRejected() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
-        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        _ = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
         var rejected = false
         do { _ = try await session.sendRaw("2E1234") } catch {
             if case .rejected(.writeService(0x2E)) = error { rejected = true }
@@ -276,13 +279,21 @@ struct OBDSessionTests {
 
     @Test func clearRefusedWhileEngineRunning() async {
         let transport = MockTransport(responder: Self.responder)
-        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let time = ManualTimeSource()
+        let session = OBDSession(transport: transport, settings: SessionSettings(), time: time)
         let events = Box<[SessionEvent]>([])
         let collector = collect(session, into: events)
         await session.start()
-        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
-        var refusal: ClearDTCError?
-        do { try await session.clearDTCs(confirmed: true) } catch { refusal = error }
+        _ = await waitUntil(time, transport) { Self.hasSample(events.value, .rpm, value: 1726) }
+        let outcome = Box<ClearDTCError?>(nil)
+        let done = Box(false)
+        let clearTask = Task {
+            do { try await session.clearDTCs(confirmed: true) } catch { outcome.value = error }
+            done.value = true
+        }
+        _ = await waitUntil(time, transport) { done.value }
+        clearTask.cancel()
+        let refusal = outcome.value
         await session.stop()
         collector.cancel()
         #expect(refusal == .engineRunning)

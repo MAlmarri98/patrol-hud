@@ -342,7 +342,9 @@ final class SimRig: @unchecked Sendable {
     await r.advance(19)
     #expect(!(await log.items.contains(.disconnected(reason: "Simulated link loss"))))
     await r.advance(2)
-    try? await Task.sleep(for: .milliseconds(5))
+    for _ in 0..<2000 where !(await log.items.contains(.disconnected(reason: "Simulated link loss"))) {
+        try? await Task.sleep(for: .milliseconds(2))
+    }
     #expect(await log.items.contains(.disconnected(reason: "Simulated link loss")))
     await #expect(throws: TransportError.notConnected) { try await r.sim.send([65]) }
     // Failures start over after each drop.

@@ -44,7 +44,8 @@ final class Rig: @unchecked Sendable {
         while t < seconds {
             if await until() { return true }
             await time.advance(by: .milliseconds(Int(step * 1000)))
-            try? await Task.sleep(for: .milliseconds(1))
+            for _ in 0..<5 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(2))
             t += step
         }
         return await until()
