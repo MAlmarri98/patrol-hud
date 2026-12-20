@@ -42,7 +42,7 @@ struct FaultCodesView: View {
                                 Text("Could not read codes").font(.headline)
                                 Text(errorText).font(.footnote)
                             }
-                        } icon: { Image(systemName: HUDSeverity.warning.symbol) }
+                        } icon: { Image(systemName: HUDSeverity.warning.symbol ?? "exclamationmark.triangle.fill") }
                         .foregroundStyle(palette.warn)
                         .listRowBackground(palette.surface)
                     }

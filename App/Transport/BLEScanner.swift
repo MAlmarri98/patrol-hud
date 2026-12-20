@@ -11,7 +11,7 @@ struct DiscoveredAdapter: Identifiable, Sendable, Equatable {
 }
 
 @MainActor @Observable final class BLEScanner {
-    static let nameHints = ["OBD", "ELM", "V-LINK", "VEEPEAK", "OBDLINK", "VGATE", "VLINKER"]
+    nonisolated static let nameHints = ["OBD", "ELM", "V-LINK", "VEEPEAK", "OBDLINK", "VGATE", "VLINKER"]
 
     private(set) var devices: [DiscoveredAdapter] = []
     private(set) var isScanning = false

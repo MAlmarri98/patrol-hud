@@ -280,7 +280,7 @@ struct CarPlayGridItem: Equatable, Sendable {
         faults.tabImage = tabImage("exclamationmark.triangle")
 
         let tabs: [CPTemplate] = [engine, status, faults]
-        return CPTabBarTemplate(templates: Array(tabs.prefix(CPTabBarTemplate.maximumTabCount)))
+        return CPTabBarTemplate(templates: Array(tabs.prefix(4))) // CarPlay allows at most 4 tabs; maximumTabCount needs iOS 18.4+
     }
 
     static func gridButtons(for s: VehicleSnapshot, profile: EngineProfile, scale: CGFloat,
