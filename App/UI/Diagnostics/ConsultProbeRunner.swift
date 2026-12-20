@@ -61,7 +61,10 @@ actor ProbeInbox {
     // MARK: Run
 
     private func run(model: AppModel) async {
+        // Block every normal-session start while the probe holds the adapter (cleared on finish/fail/cancel).
+        model.beginDiagnosticsOwnership()
         let result = await execute(model: model)
+        model.endDiagnosticsOwnership()
         elapsed = Date().timeIntervalSince(startedAt)
         outcome = result
         progress = "Finished"
@@ -74,35 +77,37 @@ actor ProbeInbox {
             return "No Bluetooth adapter selected (demo mode cannot be probed)"
         }
         note("Stopping normal OBD session")
-        model.stopSession()
-        try? await Task.sleep(for: .milliseconds(1500))
+        await model.stopSessionAndWait()
         if Task.isCancelled { return "Cancelled" }
 
-        let ble = BLETransport(adapter: adapter)
+        let ble = BLETransport(adapter: adapter, restoresState: false)
         transport = ble
         progress = "Connecting to adapter"
-        note("Opening adapter \(adapter.name)")
-        let opened: Bool = await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                do {
-                    try await ble.open()
-                    return true
-                } catch {
-                    return false
-                }
+        var openFailure: String? = "Could not open the adapter"
+        for attempt in 0..<2 {
+            if attempt > 0 {
+                await ble.close()
+                note("Retrying open in 2 s")
+                try? await Task.sleep(for: .seconds(2))
             }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(20))
-                return false
+            if Task.isCancelled { break }
+            note("Opening adapter \(adapter.name)")
+            let started = Date()
+            let error: TransportError? = await Self.openOnce(ble)
+            if Task.isCancelled { break }
+            let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
+            if let error {
+                openFailure = "Could not open the adapter: \(error.detail) after \(seconds) s"
+                note(openFailure ?? "")
+            } else {
+                openFailure = nil
+                break
             }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
         }
-        guard opened else {
+        if let openFailure {
             await ble.close()
             transport = nil
-            return Task.isCancelled ? "Cancelled" : "Could not open the adapter within 20 s"
+            return Task.isCancelled ? "Cancelled" : openFailure
         }
 
         let inbound = ble.inbound
@@ -115,6 +120,28 @@ actor ProbeInbox {
         await ble.close()
         transport = nil
         return result
+    }
+
+    /// One open attempt with a 20 s limit. Returns nil when open, otherwise the error (`openFailed` text on timeout).
+    nonisolated private static func openOnce(_ ble: BLETransport) async -> TransportError? {
+        await withTaskGroup(of: TransportError?.self) { group in
+            group.addTask {
+                do {
+                    try await ble.open()
+                    return nil
+                } catch {
+                    return (error as? TransportError) ?? TransportError.notConnected
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(20))
+                return TransportError.openFailed("timed out")
+            }
+            let first: TransportError?? = await group.next()
+            group.cancelAll()
+            if let first { return first }
+            return TransportError.openFailed("timed out")
+        }
     }
 
     private func script() async -> String {

@@ -8,9 +8,10 @@ struct StartPatrolSessionIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        // Gated inside startSession (Consult II mode / diagnostics owning the adapter: no session).
         AppModel.shared.startSession()
         // LiveActivityIntent runs in the app process, so Activity.request is allowed even from the background.
-        LiveActivityController.shared.start()
+        if AppModel.shared.hasSession { LiveActivityController.shared.start() }
         return .result()
     }
 }

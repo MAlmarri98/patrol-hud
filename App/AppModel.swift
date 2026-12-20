@@ -39,6 +39,19 @@ import OBDSimulator
         }
     }
 
+    /// Number of diagnostics runners (Consult live / probe) currently holding the adapter.
+    private(set) var diagnosticsOwners = 0
+    /// True while a diagnostics screen owns the adapter; the normal session must not start.
+    var diagnosticsOwnsAdapter: Bool { diagnosticsOwners > 0 }
+
+    /// The single gate for every normal-session start (launch, BLE relaunch, CarPlay, Shortcuts, UI, restarts).
+    var canStartNormalSession: Bool {
+        storedSettings.allowsNormalSession(diagnosticsOwnsAdapter: diagnosticsOwnsAdapter)
+    }
+
+    /// True while a normal (or demo) session exists.
+    var hasSession: Bool { session != nil }
+
     /// Gauge picker sheet (DESIGN 17.5); the dashboard presents it.
     var isGaugePickerPresented: Bool = false
 
@@ -48,6 +61,8 @@ import OBDSimulator
     private let settingsStore: SettingsStore
     @ObservationIgnored private var sinks: [any SnapshotSink] = []
     @ObservationIgnored private var session: OBDSession?
+    /// The in-flight stop of the previous session (awaited by `stopSessionAndWait`).
+    @ObservationIgnored private var pendingStop: Task<Void, Never>?
     @ObservationIgnored private var simulator: SimulatedELM327?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
@@ -86,6 +101,13 @@ import OBDSimulator
 
     func startSession() {
         guard session == nil else { return }
+        guard canStartNormalSession else {
+            let reason: String = diagnosticsOwnsAdapter
+                ? "a diagnostics screen is using the adapter"
+                : "Vehicle protocol is Nissan Consult II"
+            appendLog(.info, .session, "Normal OBD-II session not started: \(reason)")
+            return
+        }
 
         reducer = VehicleStateReducer()
         reducer.update(customPIDs: storedSettings.session.customPIDs)
@@ -147,6 +169,30 @@ import OBDSimulator
     }
 
     func stopSession() {
+        beginStopSession()
+    }
+
+    /// Stops the session and waits until the old session has stopped and closed its transport.
+    func stopSessionAndWait() async {
+        beginStopSession()
+        if let pending = pendingStop {
+            await pending.value
+        }
+    }
+
+    // MARK: Diagnostics adapter ownership
+
+    /// Called by ConsultIILiveRunner / ConsultProbeRunner before they stop the session and open the adapter.
+    func beginDiagnosticsOwnership() {
+        diagnosticsOwners += 1
+    }
+
+    /// Called when a diagnostics runner finishes, fails or is cancelled (screen left).
+    func endDiagnosticsOwnership() {
+        diagnosticsOwners = max(0, diagnosticsOwners - 1)
+    }
+
+    private func beginStopSession() {
         guard let s = session else { return }
         session = nil
         simulator = nil
@@ -166,7 +212,11 @@ import OBDSimulator
         }
         updateScreenAwake()
         appendLog(.info, .session, "Session stopped")
-        Task { await s.stop() }
+        let previous = pendingStop
+        pendingStop = Task {
+            await previous?.value
+            await s.stop()
+        }
     }
 
     // MARK: Event handling
@@ -329,6 +379,11 @@ import OBDSimulator
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
 
+        // Switching to Consult II stops a running Bluetooth session; it will not restart.
+        if session != nil, !canStartNormalSession {
+            stopSession()
+            return
+        }
         guard session != nil else { return }
         let transportChanged = old.transport != new.transport
         let adapterChanged = new.transport == .bluetooth && old.adapter?.peripheralID != new.adapter?.peripheralID

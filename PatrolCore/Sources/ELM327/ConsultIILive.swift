@@ -353,9 +353,9 @@ public actor ConsultIISession {
     private enum Stop: Error { case failed(String) }
 
     private func run() async {
-        guard await openTransport() else {
+        if let failure = await openTransportWithRetry() {
             await transport.close()
-            finish(Task.isCancelled ? .idle : .failed("Could not open the adapter"))
+            finish(Task.isCancelled ? .idle : .failed(failure))
             return
         }
         let inbound = transport.inbound
@@ -384,26 +384,57 @@ public actor ConsultIISession {
         setState(s)
     }
 
-    private func openTransport() async -> Bool {
+    private enum OpenOutcome: Sendable {
+        case opened
+        case failed(TransportError)
+        case timedOut
+    }
+
+    /// Opens the transport, retrying once after 2 s. Returns nil on success, otherwise the failure text.
+    private func openTransportWithRetry() async -> String? {
+        var failure = "Could not open the adapter"
+        for attempt in 0..<2 {
+            if attempt > 0 {
+                await transport.close()
+                do { try await time.sleep(for: .seconds(2)) } catch { return "Cancelled" }
+            }
+            if Task.isCancelled { return "Cancelled" }
+            let started = time.now()
+            let outcome = await openTransport()
+            if Task.isCancelled { return "Cancelled" }
+            let elapsed = String(format: "%.1f", time.now().timeIntervalSince(started))
+            switch outcome {
+            case .opened:
+                return nil
+            case .failed(let error):
+                failure = "Could not open the adapter: \(error.detail) after \(elapsed) s"
+            case .timedOut:
+                failure = "Could not open the adapter: timed out after \(elapsed) s"
+            }
+        }
+        return failure
+    }
+
+    private func openTransport() async -> OpenOutcome {
         let transport = self.transport
         let time = self.time
         let limit = openTimeout
-        return await withTaskGroup(of: Bool.self) { group in
+        return await withTaskGroup(of: OpenOutcome.self) { group in
             group.addTask {
                 do {
                     try await transport.open()
-                    return true
+                    return OpenOutcome.opened
                 } catch {
-                    return false
+                    return OpenOutcome.failed((error as? TransportError) ?? .notConnected)
                 }
             }
             group.addTask {
                 try? await time.sleep(for: limit)
-                return false
+                return OpenOutcome.timedOut
             }
-            let first = await group.next() ?? false
+            let first: OpenOutcome = await group.next() ?? OpenOutcome.timedOut
             group.cancelAll()
-            return first && !Task.isCancelled
+            return first
         }
     }
 

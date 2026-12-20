@@ -16,6 +16,8 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
     private let inboundContinuation: AsyncStream<[UInt8]>.Continuation
     private let queue = DispatchQueue(label: "patrolhud.ble")
     private let adapter: AdapterRecord?
+    /// False for short-lived diagnostic transports: they must not share the app's restore identifier.
+    private let restoresState: Bool
 
     /// Called on the BLE queue when the serial characteristics are (re)discovered; AppModel persists it.
     var onAdapterResolved: (@Sendable (AdapterRecord) -> Void)?
@@ -52,7 +54,7 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
     private var writes: [PendingWrite] = []
     private var writeInFlight = false
 
-    init(adapter: AdapterRecord?) {
+    init(adapter: AdapterRecord?, restoresState: Bool = true) {
         let (states, statesContinuation) = AsyncStream<TransportState>.makeStream()
         let (inbound, inboundContinuation) = AsyncStream<[UInt8]>.makeStream()
         self.states = states
@@ -60,6 +62,7 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
         self.inbound = inbound
         self.inboundContinuation = inboundContinuation
         self.adapter = adapter
+        self.restoresState = restoresState
         super.init()
     }
 
@@ -103,8 +106,10 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
         failureCount = 0
         emit(.connecting)
         if central == nil {
-            central = CBCentralManager(delegate: self, queue: queue,
-                                       options: [CBCentralManagerOptionRestoreIdentifierKey: Self.restoreIdentifier])
+            let options: [String: Any] = restoresState
+                ? [CBCentralManagerOptionRestoreIdentifierKey: Self.restoreIdentifier]
+                : [:]
+            central = CBCentralManager(delegate: self, queue: queue, options: options)
         } else if central?.state == .poweredOn {
             connectIfNeeded()
         }
@@ -293,7 +298,7 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
         if let p = peripheral, let central, p.state != .disconnected { central.cancelPeripheralConnection(p) }
         ready = false
         resetLink()
-        failOpen(error)
+        failOpen(error == .noSerialCharacteristic ? .openFailed(reason) : error)
         emit(.disconnected(reason: reason))
         // Do not loop forever on an adapter without a serial link; the caller decides whether to retry.
         wantsConnection = false

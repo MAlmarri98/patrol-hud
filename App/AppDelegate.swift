@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         if launchOptions?[.bluetoothCentrals] != nil {
             // Relaunched by iOS for a Bluetooth event: recreate the session so CoreBluetooth can restore state.
+            // startSession is gated: nothing starts in Consult II mode or while diagnostics own the adapter.
             Task { @MainActor in
                 if AppModel.shared.settings.transport == .bluetooth { AppModel.shared.startSession() }
             }

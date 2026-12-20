@@ -24,8 +24,22 @@ final class MockTransport: OBDTransport, @unchecked Sendable {
     var openCount: Int { lock.withLock { _opened } }
     func setResponder(_ r: @escaping @Sendable (String) -> [[UInt8]]?) { lock.withLock { _responder = r } }
 
+    private var _openFailures = 0
+    private var _openError: TransportError = .notConnected
+
+    /// The next `count` opens throw `error` (Int.max: every open throws).
+    func failOpens(_ count: Int, with error: TransportError) {
+        lock.withLock { _openFailures = count; _openError = error }
+    }
+
     func open() async throws(TransportError) {
-        lock.withLock { _opened += 1 }
+        let failWith: TransportError? = lock.withLock { () -> TransportError? in
+            _opened += 1
+            guard _openFailures > 0 else { return nil }
+            if _openFailures != Int.max { _openFailures -= 1 }
+            return _openError
+        }
+        if let failWith { throw failWith }
         stateCont.yield(.connected(name: "Mock"))
     }
 

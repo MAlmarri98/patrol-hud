@@ -62,6 +62,38 @@ import ELM327
         #expect(!l.strip.contains(speedKey))
     }
 
+    @Test func vehicleProtocolDefaultsAndRoundTrip() throws {
+        #expect(AppSettings.defaults.vehicleProtocol == .standardOBD2)
+        var s = AppSettings.defaults
+        s.vehicleProtocol = .nissanConsultII
+        #expect(try roundTrip(s) == s)
+    }
+
+    @Test func olderSettingsFileWithoutVehicleProtocolDecodes() throws {
+        var s = AppSettings.defaults
+        s.transport = .bluetooth
+        let data = try JSONEncoder().encode(s)
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "vehicleProtocol")
+        let old = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: old)
+        #expect(decoded.vehicleProtocol == .standardOBD2)
+        #expect(decoded.transport == .bluetooth)
+    }
+
+    @Test func normalSessionGate() {
+        var s = AppSettings.defaults
+        s.transport = .bluetooth
+        #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: false))
+        #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+        s.vehicleProtocol = .nissanConsultII
+        #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: false))
+        #expect(!s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+        s.transport = .demo(.driving)
+        #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: false))
+        #expect(s.allowsNormalSession(diagnosticsOwnsAdapter: true))
+    }
+
     @Test func nightModeRawValues() throws {
         #expect(NightMode.auto.rawValue == "auto")
         #expect(try roundTrip(NightMode.off) == .off)

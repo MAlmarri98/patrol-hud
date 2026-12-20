@@ -21,6 +21,15 @@ struct SettingsView: View {
                     NavigationLink("Bluetooth adapter") { AdapterPickerView() }
                 }
                 Section {
+                    Picker("Vehicle protocol", selection: Binding(get: { model.settings.vehicleProtocol },
+                                                                  set: { var s = model.settings; s.vehicleProtocol = $0; model.settings = s })) {
+                        Text("Standard OBD-II").tag(VehicleProtocol.standardOBD2)
+                        Text("Nissan Consult II").tag(VehicleProtocol.nissanConsultII)
+                    }
+                } footer: {
+                    Text("Consult II mode: the normal OBD-II session never starts; use Diagnostics > Nissan Consult II live.")
+                }
+                Section {
                     NavigationLink("Thresholds") { ThresholdsView() }
                     Stepper("Consecutive samples: \(model.settings.alerts.consecutiveSamples)",
                             value: Binding(get: { model.settings.alerts.consecutiveSamples },

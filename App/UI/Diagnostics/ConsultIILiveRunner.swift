@@ -36,7 +36,10 @@ import ELM327
     // MARK: Run
 
     private func run(model: AppModel) async {
+        // Block every normal-session start while this screen holds the adapter (cleared on finish/fail/leave).
+        model.beginDiagnosticsOwnership()
         let result: String = await execute(model: model)
+        model.endDiagnosticsOwnership()
         stateText = result
         isRunning = false
     }
@@ -46,12 +49,11 @@ import ELM327
             return "No Bluetooth adapter selected (demo mode not supported)"
         }
         stateText = "Stopping normal OBD session"
-        model.stopSession()
-        try? await Task.sleep(for: .milliseconds(1500))
+        await model.stopSessionAndWait()
         if Task.isCancelled { return "Stopped" }
 
         // ConsultIISession opens the transport itself (20 s open timeout) and closes it on stop.
-        let ble = BLETransport(adapter: adapter)
+        let ble = BLETransport(adapter: adapter, restoresState: false)
         let live = ConsultIISession(transport: ble)
         session = live
         sessionFailed = false

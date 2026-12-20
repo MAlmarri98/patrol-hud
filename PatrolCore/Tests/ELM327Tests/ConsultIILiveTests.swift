@@ -196,6 +196,50 @@ import PIDDecoding
         #expect(!sent.contains { $0.hasSuffix("1") && $0.hasPrefix("22") && $0.count == 7 })
     }
 
+    @Test func openFailsOnceThenRetrySucceeds() async {
+        let transport = makeTransport()
+        transport.failOpens(1, with: .openFailed("Peer removed pairing information"))
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        await session.start()
+        let running = await waitFor { await session.state == .running }
+        #expect(running)
+        #expect(transport.openCount == 2)
+        await session.stop()
+    }
+
+    @Test func openAlwaysFailsReportsErrorAndElapsed() async {
+        let transport = makeTransport()
+        transport.failOpens(Int.max, with: .unavailable(.unsupported))
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        await session.start()
+        let failed = await waitFor {
+            if case .failed = await session.state { return true }
+            return false
+        }
+        #expect(failed)
+        let finalState = await session.state
+        var text = ""
+        if case .failed(let reason) = finalState { text = reason }
+        #expect(text.contains("Could not open the adapter"), "\(text)")
+        #expect(text.contains("unsupported"), "\(text)")
+        #expect(text.contains("after"), "\(text)")
+        #expect(transport.openCount == 2)
+        #expect(transport.sent.isEmpty)
+    }
+
+    @Test func openFromUncancelledParentTaskReachesRunning() async {
+        let transport = makeTransport()
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        let starter = Task { await session.start() }
+        await starter.value
+        let running = await waitFor { await session.state == .running }
+        #expect(running)
+        #expect(transport.openCount == 1)
+        await session.stop()
+        let finalState = await session.state
+        #expect(finalState == .idle)
+    }
+
     @Test func stopWhileWaitingForReply() async {
         // Adapter goes silent after init: stop must still return promptly.
         let transport = MockTransport { cmd in

@@ -48,6 +48,12 @@ public enum NightMode: String, Sendable, Codable {
     case auto, on, off
 }
 
+/// Which diagnostic protocol the car speaks. Consult II cars never run the normal OBD-II session.
+public enum VehicleProtocol: String, Sendable, Codable, CaseIterable {
+    case standardOBD2
+    case nissanConsultII
+}
+
 public struct AppSettings: Sendable, Codable, Equatable {
     public var session: SessionSettings
     public var alerts: AlertSettings
@@ -57,9 +63,12 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var adapter: AdapterRecord?
     public var keepAwake: Bool
     public var nightMode: NightMode
+    /// Older settings files have no value: decoded as `.standardOBD2`.
+    public var vehicleProtocol: VehicleProtocol
 
     public init(session: SessionSettings, alerts: AlertSettings, layout: GaugeLayout, engine: EngineProfile,
-                transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode) {
+                transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode,
+                vehicleProtocol: VehicleProtocol = .standardOBD2) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -68,6 +77,31 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.adapter = adapter
         self.keepAwake = keepAwake
         self.nightMode = nightMode
+        self.vehicleProtocol = vehicleProtocol
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        session = try c.decode(SessionSettings.self, forKey: .session)
+        alerts = try c.decode(AlertSettings.self, forKey: .alerts)
+        layout = try c.decode(GaugeLayout.self, forKey: .layout)
+        engine = try c.decode(EngineProfile.self, forKey: .engine)
+        transport = try c.decode(TransportChoice.self, forKey: .transport)
+        adapter = try c.decodeIfPresent(AdapterRecord.self, forKey: .adapter)
+        keepAwake = try c.decode(Bool.self, forKey: .keepAwake)
+        nightMode = try c.decode(NightMode.self, forKey: .nightMode)
+        vehicleProtocol = try c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol) ?? .standardOBD2
+    }
+
+    /// The single gate for the normal OBD-II session. Demo always runs (no adapter involved).
+    /// A Bluetooth session never runs in Consult II mode or while a diagnostics screen owns the adapter.
+    public func allowsNormalSession(diagnosticsOwnsAdapter: Bool) -> Bool {
+        if case .demo = transport { return true }
+        return vehicleProtocol == .standardOBD2 && !diagnosticsOwnsAdapter
     }
 
     public static let defaults = AppSettings(

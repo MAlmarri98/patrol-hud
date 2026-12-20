@@ -40,6 +40,7 @@ import VehicleState
             registerCarPlayNotificationCategory()
         }
         // The app may launch only on the CarPlay screen: start the session if nothing is running.
+        // startSession is gated (Consult II mode / diagnostics owning the adapter: no start).
         if model.sessionState == .idle {
             model.startSession()
         }

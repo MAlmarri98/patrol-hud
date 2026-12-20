@@ -32,5 +32,21 @@ public enum TransportError: Error, Sendable, Equatable {
     case unavailable(TransportUnavailable)
     case noSerialCharacteristic
     case writeFailed(String)
+    /// Open failed for a reason the transport can describe (e.g. CoreBluetooth error text or manager state).
+    case openFailed(String)
     case cancelled
+}
+
+extension TransportError {
+    /// Short human-readable text for failure messages.
+    public var detail: String {
+        switch self {
+        case .notConnected: return "not connected"
+        case .unavailable(let reason): return "Bluetooth unavailable (\(reason))"
+        case .noSerialCharacteristic: return "no serial characteristic"
+        case .writeFailed(let text): return "write failed: \(text)"
+        case .openFailed(let text): return text
+        case .cancelled: return "cancelled"
+        }
+    }
 }
