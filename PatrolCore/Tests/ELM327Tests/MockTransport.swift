@@ -55,7 +55,7 @@ final class MockTransport: OBDTransport, @unchecked Sendable {
 enum PumpLimits {
     static let maxIterations = 20_000
     static let maxVirtualSeconds = 900.0
-    static let maxRealSeconds = 40.0   // below the one-minute `.timeLimit` on the suites
+    static let maxRealSeconds = 120.0   // hang guard only; pumps now jump to the next deadline so they finish fast
 }
 
 /// Advances virtual time in small steps with real-time yields until `until` holds. Virtual time moves on EVERY
@@ -90,7 +90,7 @@ func pump(_ time: ManualTimeSource, seconds: Double, step: Double = 0.1,
 /// virtual request timeouts cannot fire while a reply is still hopping between actors on a slow runner. Virtual
 /// time ALWAYS advances once per iteration, even when the session polls continuously.
 @discardableResult
-func pumpSession(_ time: ManualTimeSource, _ transport: MockTransport, seconds: Double, step: Double = 0.05,
+func pumpSession(_ time: ManualTimeSource, _ transport: MockTransport, seconds: Double, step: Double = 0.05, maxJump: Double = 0.5,
                  until: @Sendable () async -> Bool) async -> Bool {
     let limit = min(seconds, PumpLimits.maxVirtualSeconds)
     let started = ContinuousClock.now
@@ -106,15 +106,24 @@ func pumpSession(_ time: ManualTimeSource, _ transport: MockTransport, seconds: 
             Issue.record("pumpSession gave up after \(iterations) iterations, \(t) virtual s (cap hit or clock spinning)")
             return false
         }
-        await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
-        t += step
+        // Let tasks settle first so every new sleeper is registered, then jump to the earliest deadline
+        // (capped at `maxJump`) instead of crawling in fixed steps. With no sleeper, fall back to `step`.
         var last = transport.sent.count
-        for _ in 0..<10 {   // at most 10 quiet-down rounds (about 20 ms real time) per virtual step
+        var lastSleepers = time.pendingSleepers
+        for _ in 0..<10 {   // bounded quiet-down rounds (about 20 ms real time)
             for _ in 0..<5 { await Task.yield() }
             try? await Task.sleep(for: .milliseconds(2))
             let now = transport.sent.count
-            if now == last { break }
+            let sleepers = time.pendingSleepers
+            if now == last && sleepers == lastSleepers { break }
             last = now
+            lastSleepers = sleepers
+        }
+        if let advanced = await time.advanceToNextDeadline(cap: maxJump) {
+            t += advanced
+        } else {
+            await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
+            t += step
         }
     }
     return await until()

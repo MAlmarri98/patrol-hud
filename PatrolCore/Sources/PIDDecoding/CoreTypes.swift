@@ -127,6 +127,24 @@ public final class ManualTimeSource: TimeSource, @unchecked Sendable {
     /// Number of tasks currently suspended in `sleep(for:)`. Useful to wait until the system under test is idle.
     public var pendingSleepers: Int { locked { sleepers.count } }
 
+    /// Earliest deadline among suspended sleepers, or nil when none are pending.
+    public var nextDeadline: Date? { locked { sleepers.values.map(\.deadline).min() } }
+
+    /// Time from now until the earliest pending sleeper fires (zero if already due), or nil when none are pending.
+    public var timeUntilNextDeadline: TimeInterval? {
+        locked { sleepers.values.map(\.deadline).min().map { Swift.max($0.timeIntervalSince(current), 0) } }
+    }
+
+    /// Advances the clock to the earliest pending deadline, but by at most `cap` (and at least 1 ms).
+    /// Returns the amount advanced in seconds, or nil (and does nothing) when no sleeper is pending.
+    @discardableResult
+    public func advanceToNextDeadline(cap: TimeInterval = .infinity) async -> TimeInterval? {
+        guard let wait = timeUntilNextDeadline else { return nil }
+        let seconds = Swift.max(0.001, Swift.min(wait, cap))
+        await advance(by: .milliseconds(Int((seconds * 1000).rounded(.up))))
+        return seconds
+    }
+
     public func sleep(for duration: Duration) async throws {
         try Task.checkCancellation()
         if duration <= .zero {

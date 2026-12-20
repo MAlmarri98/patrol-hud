@@ -58,15 +58,26 @@ final class Rig: @unchecked Sendable {
         while t < limit {
             if await until() { return true }
             iterations += 1
-            if iterations > 20_000 || ContinuousClock.now - started > .seconds(40)
+            if iterations > 20_000 || ContinuousClock.now - started > .seconds(120)
                 || time.advanceOverruns != overrunsAtStart {
                 Issue.record("Rig.pump gave up after \(iterations) iterations, \(t) virtual s (cap hit or clock spinning)")
                 return false
             }
-            await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
-            for _ in 0..<5 { await Task.yield() }
-            try? await Task.sleep(for: .milliseconds(2))
-            t += step
+            // Let tasks settle (new sleepers registered), then jump to the earliest deadline (capped).
+            var lastSleepers = time.pendingSleepers
+            for _ in 0..<10 {
+                for _ in 0..<5 { await Task.yield() }
+                try? await Task.sleep(for: .milliseconds(2))
+                let sleepers = time.pendingSleepers
+                if sleepers == lastSleepers { break }
+                lastSleepers = sleepers
+            }
+            if let advanced = await time.advanceToNextDeadline(cap: 0.5) {
+                t += advanced
+            } else {
+                await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
+                t += step
+            }
         }
         return await until()
     }
