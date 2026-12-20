@@ -39,6 +39,9 @@ import OBDSimulator
         }
     }
 
+    /// Gauge picker sheet (DESIGN 17.5); the dashboard presents it.
+    var isGaugePickerPresented: Bool = false
+
     let trips: any TripStore
 
     private var storedSettings: AppSettings
@@ -76,6 +79,7 @@ import OBDSimulator
         guard let scenario = options.demoScenario else { return }
         storedSettings.transport = .demo(scenario)
         startSession()
+        if options.openGaugePicker { isGaugePickerPresented = true }
     }
 
     // MARK: Session lifecycle

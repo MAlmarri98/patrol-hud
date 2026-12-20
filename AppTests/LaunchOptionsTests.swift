@@ -28,6 +28,13 @@ struct LaunchOptionsTests {
         #expect(LaunchOptions.parse(["-demoScenario=lowVoltage"]).demoScenario == .lowVoltage)
     }
 
+    @Test func parsesOpenGaugePicker() {
+        #expect(!LaunchOptions.parse(["PatrolHUD"]).openGaugePicker)
+        let o = LaunchOptions.parse(["PatrolHUD", "-demoScenario", "driving", "-openGaugePicker"])
+        #expect(o.openGaugePicker)
+        #expect(o.demoScenario == .driving)
+    }
+
     @Test func unknownOrMissingValueIsIgnored() {
         #expect(LaunchOptions.parse(["-demoScenario", "bogus"]).demoScenario == nil)
         #expect(LaunchOptions.parse(["-demoScenario"]).demoScenario == nil)

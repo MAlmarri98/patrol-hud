@@ -1,19 +1,33 @@
-// SecondaryStrip.swift (WP5). Smaller gauges from the user's layout (up to 6), grid with fixed column count.
+// SecondaryStrip.swift (WP5, DESIGN.md sec. 17.3). Secondary tiles from the user's layout (up to 6) in an adaptive grid.
 import SwiftUI
 import PIDDecoding
 
 struct SecondaryStrip: View {
     var keys: [MetricKey]
+    /// Maximum columns (3 portrait, 2 landscape). Adaptive grid never goes below 104 pt per tile.
     var columns: Int = 3
+    var regular: Bool = false
     var onSelect: (MetricKey) -> Void = { _ in }
+    var onLongPress: () -> Void = {}
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap), count: max(columns, 1))
-        LazyVGrid(columns: cols, spacing: HUDTheme.gap) {
+        let cols = columnCount
+        let grid = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap, alignment: .top), count: cols)
+        LazyVGrid(columns: grid, spacing: HUDTheme.gap) {
             ForEach(keys, id: \.self) { key in
-                SideGauge(key: key, style: .strip, sweepDelay: 0.3, onSelect: onSelect)
-                    .hudCard(padding: 8)
+                SideGauge(key: key, style: .tile, sweepDelay: 0.3, regular: regular,
+                          onSelect: onSelect, onLongPress: onLongPress)
             }
         }
+    }
+
+    /// Accessibility Dynamic Type drops one column (3 -> 2 -> 1).
+    private var columnCount: Int {
+        var c = max(columns, 1)
+        if typeSize >= .accessibility3 { c = 1 }
+        else if typeSize >= .accessibility1 { c = min(c, 2) }
+        return c
     }
 }

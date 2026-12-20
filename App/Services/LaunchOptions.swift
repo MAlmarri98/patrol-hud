@@ -8,6 +8,8 @@ import PIDDecoding
 struct LaunchOptions: Equatable, Sendable {
     var demoScenario: Scenario?
     var skipOnboarding = false
+    /// `-openGaugePicker`: present the gauge picker after the demo session starts.
+    var openGaugePicker = false
 
     /// True when demo launch args are present: no BLE, no notification permission prompt.
     var isDemoLaunch: Bool { demoScenario != nil }
@@ -19,6 +21,8 @@ struct LaunchOptions: Equatable, Sendable {
             let arg = arguments[i]
             if arg == "-skipOnboarding" {
                 options.skipOnboarding = true
+            } else if arg == "-openGaugePicker" {
+                options.openGaugePicker = true
             } else if arg == "-demoScenario" {
                 if i + 1 < arguments.count, let s = Scenario(rawValue: arguments[i + 1]) {
                     options.demoScenario = s

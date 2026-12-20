@@ -1,4 +1,5 @@
-// GaugeLayoutEditor.swift (WP5). Hero fixed (RPM + speed), 2 flank slots, up to 6 strip slots; drag to reorder.
+// GaugeLayoutEditor.swift (WP5, DESIGN 17.5). Gauge picker content: flank cards, reorderable tiles with toggles,
+// available / custom / unsupported sections. Every change is written to model.settings.layout immediately.
 import SwiftUI
 import PIDDecoding
 import VehicleState
@@ -9,53 +10,52 @@ struct GaugeLayoutEditor: View {
     @Environment(\.hudPalette) private var palette
     @State private var confirmReset = false
 
-    private static let maxStrip = 6
-
     var body: some View {
         let settings = model.settings
-        let layout = settings.layout
+        let sections = GaugePickerLogic.sections(supported: model.diagnostics.supported,
+                                                 customPIDs: settings.session.customPIDs,
+                                                 layout: settings.layout)
         List {
-            Section("Hero") {
-                Label("RPM arc with speed inside", systemImage: "gauge.with.dots.needle.67percent")
-                Text("Fixed. Always shown in the centre.").font(.footnote).foregroundStyle(palette.textSecondary)
+            Section("Flank cards") {
+                flankPicker("Left card", selection: settings.layout.left) { apply(GaugePickerLogic.settingLeft($0, in: model.settings.layout)) }
+                flankPicker("Right card", selection: settings.layout.right) { apply(GaugePickerLogic.settingRight($0, in: model.settings.layout)) }
             }
-            Section("Flanks") {
-                flankPicker("Left", selection: layout.left, other: layout.right) { setLeft($0) }
-                flankPicker("Right", selection: layout.right, other: layout.left) { setRight($0) }
-            }
+
             Section {
-                ForEach(layout.strip, id: \.self) { key in
-                    let info = MetricInfo.info(for: key, settings: settings)
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text(info.name)
-                            if !isSupported(key) {
-                                Text("Not supported by this vehicle").font(.caption).foregroundStyle(palette.warn)
-                            }
-                        }
-                    } icon: { Image(systemName: "line.3.horizontal") }
-                    .foregroundStyle(isSupported(key) ? palette.textPrimary : palette.stale)
-                    .accessibilityHint("Use the Move Up and Move Down actions to reorder")
+                if sections.onDashboard.isEmpty {
+                    Text("No secondary gauges. Turn some on below.")
+                        .font(.footnote).foregroundStyle(palette.textSecondary)
                 }
-                .onMove(perform: moveStrip)
-                .onDelete { offsets in
-                    var l = model.settings.layout
-                    l.strip.remove(atOffsets: offsets)
-                    model.settings.layout = l
-                }
-                if layout.strip.count < Self.maxStrip {
-                    Menu {
-                        ForEach(candidates(excluding: layout.strip), id: \.self) { key in
-                            Button(MetricInfo.info(for: key, settings: settings).name) { addStrip(key) }
-                                .disabled(!isSupported(key))
-                        }
-                    } label: { Label("Add gauge", systemImage: "plus.circle") }
-                }
+                ForEach(sections.onDashboard) { row in gaugeRow(row, isOn: true) }
+                    .onMove { from, to in apply(GaugePickerLogic.moving(model.settings.layout, from: from, to: to)) }
             } header: {
-                Text("Strip (\(layout.strip.count) of \(Self.maxStrip))")
+                Text("On dashboard (\(sections.onDashboard.count) of \(GaugePickerLogic.maxStrip))")
             } footer: {
-                Text("Gauges the vehicle does not report are greyed out and show no data.")
+                if sections.isFull { Text("Remove a gauge to add another (6 max)") }
             }
+
+            if !sections.available.isEmpty {
+                Section {
+                    ForEach(sections.available) { row in gaugeRow(row, isOn: false) }
+                } header: { Text("Available") } footer: {
+                    if !sections.capabilitiesKnown { Text("Vehicle capabilities load after connecting") }
+                }
+            } else if !sections.capabilitiesKnown {
+                Section {} footer: { Text("Vehicle capabilities load after connecting") }
+            }
+
+            if !sections.custom.isEmpty {
+                Section("Custom PIDs") {
+                    ForEach(sections.custom) { row in gaugeRow(row, isOn: false) }
+                }
+            }
+
+            if !sections.unsupported.isEmpty {
+                Section("Not supported by this vehicle") {
+                    ForEach(sections.unsupported) { row in gaugeRow(row, isOn: false) }
+                }
+            }
+
             Section {
                 Button("Reset to default layout", role: .destructive) { confirmReset = true }
             }
@@ -63,68 +63,59 @@ struct GaugeLayoutEditor: View {
         .environment(\.editMode, .constant(.active))
         .scrollContentBackground(.hidden)
         .background(palette.bg)
-        .navigationTitle("Layout")
+        .navigationTitle("Gauges")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .confirmationDialog("Reset the gauge layout?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset layout", role: .destructive) { model.settings.layout = .default }
+            Button("Reset layout", role: .destructive) { apply(.default) }
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    // MARK: Helpers
+    // MARK: Rows
 
-    private func flankPicker(_ title: String, selection: MetricKey, other: MetricKey,
-                             set: @escaping (MetricKey) -> Void) -> some View {
-        Picker(title, selection: Binding(get: { selection }, set: set)) {
-            ForEach(candidates(excluding: []), id: \.self) { key in
+    @ViewBuilder
+    private func gaugeRow(_ row: GaugePickerRow, isOn: Bool) -> some View {
+        let info = MetricInfo.info(for: row.key, settings: model.settings)
+        let toggle = Binding<Bool>(
+            get: { isOn },
+            set: { on in
+                let layout = model.settings.layout
+                apply(on ? GaugePickerLogic.adding(row.key, to: layout) : GaugePickerLogic.removing(row.key, from: layout))
+            })
+        Toggle(isOn: toggle) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.name)
+                    .foregroundStyle(row.isSupported ? palette.textPrimary : palette.stale)
+                if !row.isSupported {
+                    Text("Not supported by this vehicle").font(.caption).foregroundStyle(palette.stale)
+                } else if !info.unit.isEmpty {
+                    Text(info.unit).font(.caption).foregroundStyle(palette.textSecondary)
+                }
+            }
+        }
+        .disabled(!isOn && (!row.isSupported || !row.isToggleEnabled)) // tiles already on can always be removed
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(row.isSupported ? "" : "Not supported by this vehicle, dimmed")
+    }
+
+    private func flankPicker(_ title: String, selection: MetricKey, set: @escaping (MetricKey) -> Void) -> some View {
+        let supported = model.diagnostics.supported
+        let custom = model.settings.session.customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
+        return Picker(title, selection: Binding(get: { selection }, set: set)) {
+            ForEach(GaugePickerLogic.standardCandidates + custom, id: \.self) { key in
                 let info = MetricInfo.info(for: key, settings: model.settings)
-                Text(isSupported(key) || key == selection ? info.name : "\(info.name) (not supported)")
-                    .tag(key)
+                let ok = GaugePickerLogic.isSupported(key, supported: supported)
+                Text(ok || key == selection ? info.name : "\(info.name) (not supported)").tag(key)
             }
         }
     }
 
-    /// Everything that can be placed on a small gauge (hero metrics excluded).
-    private func candidates(excluding: [MetricKey]) -> [MetricKey] {
-        let std = MetricID.allCases.filter { $0 != .rpm && $0 != .speed }.map { MetricKey.standard($0) }
-        let custom = model.settings.session.customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
-        return (std + custom).filter { !excluding.contains($0) }
-    }
-
-    private func isSupported(_ key: MetricKey) -> Bool {
-        let supported = model.diagnostics.supported
-        guard !supported.isEmpty else { return true } // not discovered yet: do not grey out
-        switch key {
-        case .custom: return true
-        case .standard(let id): return supported.supports(StandardPIDs.spec(id).pid.code)
-        }
-    }
-
-    private func setLeft(_ k: MetricKey) {
-        var l = model.settings.layout
-        if l.right == k { l.right = l.left }
-        l.left = k
-        model.settings.layout = l
-    }
-
-    private func setRight(_ k: MetricKey) {
-        var l = model.settings.layout
-        if l.left == k { l.left = l.right }
-        l.right = k
-        model.settings.layout = l
-    }
-
-    private func moveStrip(from: IndexSet, to: Int) {
-        var l = model.settings.layout
-        l.strip.move(fromOffsets: from, toOffset: to)
-        model.settings.layout = l
-    }
-
-    private func addStrip(_ key: MetricKey) {
-        var l = model.settings.layout
-        guard l.strip.count < Self.maxStrip, !l.strip.contains(key) else { return }
-        l.strip.append(key)
-        model.settings.layout = l
+    private func apply(_ layout: GaugeLayout) {
+        guard layout != model.settings.layout else { return }
+        var s = model.settings
+        s.layout = layout
+        model.settings = s
     }
 }
