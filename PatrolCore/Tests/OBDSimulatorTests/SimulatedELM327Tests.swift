@@ -80,15 +80,20 @@ final class SimRig: @unchecked Sendable {
     func sendAndAwaitSleep(_ cmd: String) async throws {
         await wire.clear()
         try await sim.send(Array((cmd + "\r").utf8))
-        var polls = 0
-        while time.pendingSleepers == 0 {
-            polls += 1
-            if polls > 2000 {   // 2 s real time at most
-                Issue.record("sendAndAwaitSleep(\(cmd)): simulator never started its latency sleep")
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(1))
+        if !(await pump { time.pendingSleepers > 0 }) {
+            Issue.record("sendAndAwaitSleep(\(cmd)): simulator never started its latency sleep")
         }
+    }
+
+    /// Yields until `condition` holds. Bounded by iteration count (not wall-clock), so a slow runner just takes
+    /// longer instead of giving up early.
+    @discardableResult
+    func pump(maxIterations: Int = 200_000, until condition: () async -> Bool) async -> Bool {
+        for _ in 0..<maxIterations {
+            if await condition() { return true }
+            await Task.yield()
+        }
+        return await condition()
     }
 
     func advance(_ s: Double) async {
@@ -352,13 +357,14 @@ final class SimRig: @unchecked Sendable {
         await #expect(throws: TransportError.notConnected) { try await r.sim.open() }
     }
     try await r.sim.open()
+    // The drop timer is registered by a task spawned from open(); advancing before it has registered its
+    // sleep would put the deadline relative to the already-advanced clock and the drop would never fire.
+    #expect(await r.pump { r.time.pendingSleepers >= 1 })
     try await r.sim.send(Array("ATI\r".utf8))   // link is usable
     await r.advance(19)
     #expect(!(await log.items.contains(.disconnected(reason: "Simulated link loss"))))
     await r.advance(2)
-    for _ in 0..<2000 where !(await log.items.contains(.disconnected(reason: "Simulated link loss"))) {
-        try? await Task.sleep(for: .milliseconds(2))
-    }
+    await r.pump { await log.items.contains(.disconnected(reason: "Simulated link loss")) }
     #expect(await log.items.contains(.disconnected(reason: "Simulated link loss")))
     await #expect(throws: TransportError.notConnected) { try await r.sim.send([65]) }
     // Failures start over after each drop.

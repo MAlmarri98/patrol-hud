@@ -195,6 +195,35 @@ jobs:
             kill -9 "$REC" 2>/dev/null || true
           fi
           ls -la demo-out
+      - name: Compress demo video
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set +e
+          cd demo-out 2>/dev/null || exit 0
+          if [ -f driving.mov ]; then
+            ls -lh driving.mov
+            rm -f driving.mp4 driving.m4v
+            if avconvert --source driving.mov --preset Preset1280x720 --output driving.mp4 2>&1 \
+               && [ -s driving.mp4 ]; then
+              echo "Compressed to driving.mp4"
+            else
+              echo "mp4 compression failed; trying m4v" >&2
+              rm -f driving.mp4
+              if avconvert --source driving.mov --preset PresetAppleM4V720pHD --output driving.m4v 2>&1 \
+                 && [ -s driving.m4v ]; then
+                echo "Compressed to driving.m4v"
+              else
+                echo "Compression failed; dropping raw video" >&2
+                rm -f driving.m4v
+              fi
+            fi
+            # Raw .mov is too large to upload either way.
+            rm -f driving.mov
+          fi
+          ls -lh . || true
+          exit 0
       - name: Zip simulator app
         if: always()
         timeout-minutes: 3
@@ -207,7 +236,7 @@ jobs:
           fi
       - name: Upload demo preview
         if: always()
-        timeout-minutes: 5
+        timeout-minutes: 15
         uses: actions/upload-artifact@v4
         with:
           name: demo-preview

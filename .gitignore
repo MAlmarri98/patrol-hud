@@ -32,3 +32,6 @@ Thumbs.db
 .claude/settings.local.json
 *.key
 *.pem
+
+# Downloaded CI demo artifacts
+demo-output/
