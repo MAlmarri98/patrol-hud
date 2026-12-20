@@ -1,0 +1,12 @@
+// Signing.xcconfig (WP0): placeholders only. No team IDs, certificates or profiles in the repo.
+//
+// To sign locally, create Config/Signing.local.xcconfig (gitignored) with e.g.:
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   BUNDLE_ID_PREFIX = com.yourname
+// CI overrides these on the xcodebuild command line instead.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+BUNDLE_ID_PREFIX = com.example
+
+#include? "Signing.local.xcconfig"

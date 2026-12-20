@@ -1,0 +1,291 @@
+import Testing
+import Foundation
+import PIDDecoding
+@testable import ELM327
+
+@Suite("ELM327Client")
+struct ELM327ClientTests {
+    private struct Rig {
+        let transport: MockTransport
+        let time: ManualTimeSource
+        let client: ELM327Client
+        let feeder: Task<Void, Never>
+
+        init(responder: @escaping @Sendable (String) -> [[UInt8]]?) {
+            let transport = MockTransport(responder: responder)
+            let time = ManualTimeSource()
+            let client = ELM327Client(transport: transport, time: time, log: LogBox())
+            self.transport = transport
+            self.time = time
+            self.client = client
+            self.feeder = Task {
+                for await bytes in transport.inbound { await client.receive(bytes) }
+            }
+        }
+
+        func finish() { feeder.cancel() }
+    }
+
+    /// Runs `request` in a task and advances virtual time until it finishes.
+    private func run(_ rig: Rig, _ command: String, timeout: Duration = .seconds(1)) async -> Result<ELMReply, ELMError>? {
+        let done = Box<Result<ELMReply, ELMError>?>(nil)
+        let client = rig.client
+        let task = Task { done.value = await client.request(command, timeout: timeout) }
+        _ = await pump(rig.time, seconds: 10) { done.value != nil }
+        task.cancel()
+        return done.value
+    }
+
+    @Test func simpleRequest() async {
+        let rig = Rig { cmd in cmd == "010C" ? MockTransport.reply("41 0C 1A F8") : nil }
+        defer { rig.finish() }
+        let result = await run(rig, "010C")
+        guard case .success(let reply)? = result else { Issue.record("no reply: \(String(describing: result))"); return }
+        #expect(reply.response == .data([[0x41, 0x0C, 0x1A, 0xF8]]))
+        #expect(rig.transport.sent == ["010C"])
+    }
+
+    @Test func splitPacketsAreBuffered() async {
+        let rig = Rig { cmd in
+            cmd == "010C" ? [Array("41 0C ".utf8), Array("1A F8".utf8), Array("\r\r>".utf8)] : nil
+        }
+        defer { rig.finish() }
+        let result = await run(rig, "010C")
+        guard case .success(let reply)? = result else { Issue.record("no reply"); return }
+        #expect(reply.response == .data([[0x41, 0x0C, 0x1A, 0xF8]]))
+    }
+
+    @Test func noDataIsAResponseNotAnError() async {
+        let rig = Rig { _ in MockTransport.reply("NO DATA") }
+        defer { rig.finish() }
+        let result = await run(rig, "0105")
+        guard case .success(let reply)? = result else { Issue.record("no reply"); return }
+        #expect(reply.response == .noData)
+    }
+
+    @Test func silenceTimesOut() async {
+        let rig = Rig { _ in nil }
+        defer { rig.finish() }
+        let result = await run(rig, "010C")
+        guard case .failure(let e)? = result else { Issue.record("expected failure"); return }
+        #expect(e == .timeout)
+    }
+
+    @Test func stoppedIsRetriedOnce() async {
+        let calls = Box(0)
+        let rig = Rig { cmd in
+            guard cmd == "010C" else { return nil }
+            calls.value += 1
+            return calls.value == 1 ? MockTransport.reply("STOPPED") : MockTransport.reply("41 0C 0F A0")
+        }
+        defer { rig.finish() }
+        let result = await run(rig, "010C")
+        guard case .success(let reply)? = result else { Issue.record("no reply"); return }
+        #expect(reply.response == .data([[0x41, 0x0C, 0x0F, 0xA0]]))
+        #expect(calls.value == 2)
+    }
+
+    @Test func stoppedTwiceFails() async {
+        let rig = Rig { _ in MockTransport.reply("STOPPED") }
+        defer { rig.finish() }
+        let result = await run(rig, "010C")
+        guard case .failure(let e)? = result else { Issue.record("expected failure"); return }
+        #expect(e == .stoppedTwice)
+        #expect(rig.transport.sent.count == 2)
+    }
+
+    @Test func requestsAreSerialisedAndKeepTheirOwnReplies() async {
+        let rig = Rig { cmd in
+            switch cmd {
+            case "010C": MockTransport.reply("41 0C 1A F8")
+            case "010D": MockTransport.reply("41 0D 32")
+            default: nil
+            }
+        }
+        defer { rig.finish() }
+        let a = Box<Result<ELMReply, ELMError>?>(nil)
+        let b = Box<Result<ELMReply, ELMError>?>(nil)
+        let client = rig.client
+        let ta = Task { a.value = await client.request("010C", timeout: .seconds(1)) }
+        let tb = Task { b.value = await client.request("010D", timeout: .seconds(1)) }
+        _ = await pump(rig.time, seconds: 10) { a.value != nil && b.value != nil }
+        ta.cancel(); tb.cancel()
+        guard case .success(let ra)? = a.value, case .success(let rb)? = b.value else {
+            Issue.record("missing replies"); return
+        }
+        #expect(ra.response == .data([[0x41, 0x0C, 0x1A, 0xF8]]))
+        #expect(rb.response == .data([[0x41, 0x0D, 0x32]]))
+        #expect(Set(rig.transport.sent) == ["010C", "010D"])
+        #expect(rig.transport.sent.count == 2)
+    }
+
+    @Test func abortFailsPendingRequest() async {
+        let rig = Rig { _ in nil }
+        defer { rig.finish() }
+        let done = Box<Result<ELMReply, ELMError>?>(nil)
+        let client = rig.client
+        let task = Task { done.value = await client.request("010C", timeout: .seconds(30)) }
+        let transport = rig.transport
+        _ = await pump(rig.time, seconds: 2, step: 0.01) { transport.sent.count == 1 }
+        await client.abort()
+        _ = await pump(rig.time, seconds: 3, step: 0.01) { done.value != nil }
+        task.cancel()
+        guard case .failure(let e)? = done.value else { Issue.record("expected failure"); return }
+        #expect(e == .disconnected)
+        // New requests fail until reset.
+        let after = await client.request("010D", timeout: .seconds(1))
+        guard case .failure(let e2) = after else { Issue.record("expected failure"); return }
+        #expect(e2 == .disconnected)
+    }
+}
+
+@Suite("OBDSession")
+struct OBDSessionTests {
+    private static func responder(_ cmd: String) -> [[UInt8]]? {
+        let r = MockTransport.reply
+        switch cmd {
+        case "ATZ": return r("ELM327 v1.5")
+        case "ATDPN": return r("A6")
+        case "ATRV": return r("12.6V")
+        case "0100": return r("41 00 BE 1F A8 13")
+        case "0120": return r("41 20 00 00 00 00")
+        case "010C": return r("41 0C 1A F8")
+        case "010D": return r("41 0D 32")
+        case "0105": return r("41 05 69")
+        case "0104": return r("NO DATA")
+        default:
+            if cmd.hasPrefix("AT") { return r("OK") }
+            return r("NO DATA")
+        }
+    }
+
+    private func collect(_ session: OBDSession, into box: Box<[SessionEvent]>) -> Task<Void, Never> {
+        Task {
+            for await e in session.events { box.value.append(e) }
+        }
+    }
+
+    private func waitUntil(timeout: Double = 10, _ condition: @Sendable () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    private static func hasSample(_ events: [SessionEvent], _ id: MetricID, value: Double, tolerance: Double = 0.01) -> Bool {
+        events.contains { e in
+            if case .sample(let s) = e, s.key == .standard(id), abs(s.value - value) <= tolerance { return true }
+            return false
+        }
+    }
+
+    @Test func connectsLearnsProtocolAndPolls() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+
+        let ok = await waitUntil {
+            let e = events.value
+            return Self.hasSample(e, .rpm, value: 1726) && Self.hasSample(e, .coolant, value: 65)
+        }
+        await session.stop()
+        collector.cancel()
+
+        #expect(ok)
+        let all = events.value
+        #expect(all.contains { if case .protocolLearned(.can11_500) = $0 { return true } else { return false } })
+        #expect(Self.hasSample(all, .speed, value: 50))
+        // 0142 is not supported by the bitmap, so voltage comes from ATRV.
+        #expect(Self.hasSample(all, .voltage, value: 12.6))
+        // ATDPN was asked during negotiation.
+        #expect(transport.sent.contains("ATDPN"))
+        // Init order.
+        let sent = transport.sent
+        if let z = sent.firstIndex(of: "ATZ"), let p = sent.firstIndex(of: "ATSP0"), let q = sent.firstIndex(of: "0100") {
+            #expect(z < p && p < q)
+        } else {
+            Issue.record("init commands missing: \(sent)")
+        }
+    }
+
+    @Test func neverPollsUnsupportedPIDs() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        try? await Task.sleep(for: .milliseconds(300))
+        await session.stop()
+        collector.cancel()
+
+        // The bitmaps do not include 0x42 and 0x40 is not advertised, so neither is ever sent.
+        #expect(!transport.sent.contains("0142"))
+        #expect(!transport.sent.contains("0140"))
+    }
+
+    @Test func repeatedNoDataDemotesPID() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+
+        let ok = await waitUntil(timeout: 20) {
+            events.value.contains { if case .unsupported(.standard(.load)) = $0 { return true } else { return false } }
+        }
+        await session.stop()
+        collector.cancel()
+        #expect(ok)
+        // No sample was ever invented for it.
+        #expect(!events.value.contains { if case .sample(let s) = $0, s.key == .standard(.load) { return true } else { return false } })
+    }
+
+    @Test func rememberedProtocolIsUsed() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings(rememberedProtocol: .kwpFast))
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        await session.stop()
+        collector.cancel()
+        #expect(transport.sent.contains("ATSP5"))
+    }
+
+    @Test func rawWriteServiceIsRejected() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        var rejected = false
+        do { _ = try await session.sendRaw("2E1234") } catch {
+            if case .rejected(.writeService(0x2E)) = error { rejected = true }
+        }
+        await session.stop()
+        collector.cancel()
+        #expect(rejected)
+        #expect(!transport.sent.contains("2E1234"))
+    }
+
+    @Test func clearRefusedWhileEngineRunning() async {
+        let transport = MockTransport(responder: Self.responder)
+        let session = OBDSession(transport: transport, settings: SessionSettings())
+        let events = Box<[SessionEvent]>([])
+        let collector = collect(session, into: events)
+        await session.start()
+        _ = await waitUntil { Self.hasSample(events.value, .rpm, value: 1726) }
+        var refusal: ClearDTCError?
+        do { try await session.clearDTCs(confirmed: true) } catch { refusal = error }
+        await session.stop()
+        collector.cancel()
+        #expect(refusal == .engineRunning)
+        #expect(!transport.sent.contains("04"))
+    }
+}

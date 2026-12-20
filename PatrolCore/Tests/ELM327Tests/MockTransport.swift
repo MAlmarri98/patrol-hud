@@ -1,0 +1,82 @@
+import Foundation
+import Testing
+import PIDDecoding
+@testable import ELM327
+
+/// Scripted ELM327 stand-in. `responder` maps a command (without CR) to chunks to deliver, or nil for silence.
+final class MockTransport: OBDTransport, @unchecked Sendable {
+    let states: AsyncStream<TransportState>
+    let inbound: AsyncStream<[UInt8]>
+    private let stateCont: AsyncStream<TransportState>.Continuation
+    private let inboundCont: AsyncStream<[UInt8]>.Continuation
+    private let lock = NSLock()
+    private var _sent: [String] = []
+    private var _responder: @Sendable (String) -> [[UInt8]]?
+    private var _opened = 0
+
+    init(responder: @escaping @Sendable (String) -> [[UInt8]]? = { _ in nil }) {
+        (states, stateCont) = AsyncStream.makeStream(of: TransportState.self)
+        (inbound, inboundCont) = AsyncStream.makeStream(of: [UInt8].self)
+        _responder = responder
+    }
+
+    var sent: [String] { lock.withLock { _sent } }
+    var openCount: Int { lock.withLock { _opened } }
+    func setResponder(_ r: @escaping @Sendable (String) -> [[UInt8]]?) { lock.withLock { _responder = r } }
+
+    func open() async throws(TransportError) {
+        lock.withLock { _opened += 1 }
+        stateCont.yield(.connected(name: "Mock"))
+    }
+
+    func close() async {
+        stateCont.yield(.idle)
+    }
+
+    func send(_ bytes: [UInt8]) async throws(TransportError) {
+        let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let responder = lock.withLock { () -> @Sendable (String) -> [[UInt8]]? in
+            _sent.append(text)
+            return _responder
+        }
+        if let chunks = responder(text) {
+            for c in chunks { inboundCont.yield(c) }
+        }
+    }
+
+    /// Injects bytes as if the adapter had sent them unprompted.
+    func inject(_ text: String) { inboundCont.yield(Array(text.utf8)) }
+
+    static func reply(_ text: String) -> [[UInt8]] { [Array((text + "\r\r>").utf8)] }
+}
+
+/// Advances virtual time in small steps with real-time yields until `until` holds.
+@discardableResult
+func pump(_ time: ManualTimeSource, seconds: Double, step: Double = 0.1,
+          until: @Sendable () async -> Bool) async -> Bool {
+    var t = 0.0
+    while t < seconds {
+        if await until() { return true }
+        await time.advance(by: .milliseconds(Int(step * 1000)))
+        try? await Task.sleep(for: .milliseconds(2))
+        t += step
+    }
+    return await until()
+}
+
+final class LogBox: LogSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _entries: [LogEntry] = []
+    func log(_ e: LogEntry) { lock.withLock { _entries.append(e) } }
+    var entries: [LogEntry] { lock.withLock { _entries } }
+}
+
+final class Box<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+    init(_ v: T) { _value = v }
+    var value: T {
+        get { lock.withLock { _value } }
+        set { lock.withLock { _value = newValue } }
+    }
+}

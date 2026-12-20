@@ -1,0 +1,143 @@
+name: Release
+
+# Manual only. Signing material comes from GitHub encrypted secrets, never from the repo.
+on:
+  workflow_dispatch:
+    inputs:
+      carplay:
+        description: "Build with CarPlay Phase B flag (needs the Apple-approved entitlement to run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    name: Unsigned IPA (re-sign with Sideloadly / AltStore)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
+          xcodebuild -version
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Archive without signing
+        run: |
+          set -o pipefail
+          FLAG=NO; [ "${{ inputs.carplay }}" = "true" ] && FLAG=YES
+          xcodebuild archive -project PatrolHUD.xcodeproj -scheme PatrolHUD \
+            -configuration Release -destination "generic/platform=iOS" \
+            -archivePath build/PatrolHUD.xcarchive \
+            PATROL_CARPLAY=$FLAG CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        run: |
+          set -e
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R build/PatrolHUD.xcarchive/Products/Applications/PatrolHUD.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../PatrolHUD-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PatrolHUD-unsigned-ipa
+          path: build/PatrolHUD-unsigned.ipa
+          if-no-files-found: error
+
+  signed-ipa:
+    name: Signed IPA (optional, needs secrets)
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: signing   # optional: create this environment to require approval
+    env:
+      HAVE_SECRETS: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' && secrets.TEAM_ID != '' }}
+    steps:
+      - name: Skip when secrets are missing
+        if: env.HAVE_SECRETS != 'true'
+        run: echo "Signing secrets not configured; skipping signed build."
+      - uses: actions/checkout@v4
+        if: env.HAVE_SECRETS == 'true'
+      - name: Select latest Xcode
+        if: env.HAVE_SECRETS == 'true'
+        run: |
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
+      - name: Install XcodeGen and generate project
+        if: env.HAVE_SECRETS == 'true'
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Import certificate and profiles into a temporary keychain
+        if: env.HAVE_SECRETS == 'true'
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.APP_PROFILE_BASE64 }}
+          WIDGET_PROFILE_BASE64: ${{ secrets.WIDGET_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -e
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+          echo "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$APP_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          echo "$WIDGET_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/widget.mobileprovision"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KC"
+          security list-keychain -d user -s "$KC" login.keychain-db
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          for n in app widget; do
+            security cms -D -i "$RUNNER_TEMP/$n.mobileprovision" > "$RUNNER_TEMP/$n.plist"
+            UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/$n.plist")
+            NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/$n.plist")
+            cp "$RUNNER_TEMP/$n.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+            echo "$(echo $n | tr a-z A-Z)_PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
+          done
+      - name: Archive and export
+        if: env.HAVE_SECRETS == 'true'
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          BUNDLE_ID_PREFIX: ${{ secrets.BUNDLE_ID_PREFIX }}
+        run: |
+          set -eo pipefail
+          FLAG=NO; [ "${{ inputs.carplay }}" = "true" ] && FLAG=YES
+          xcodebuild archive -project PatrolHUD.xcodeproj -scheme PatrolHUD \
+            -configuration Release -destination "generic/platform=iOS" \
+            -archivePath build/PatrolHUD.xcarchive \
+            PATROL_CARPLAY=$FLAG BUNDLE_ID_PREFIX="$BUNDLE_ID_PREFIX" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Development" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH"
+          # The per-target profile is chosen in ExportOptions.plist (generated here, never committed).
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>debugging</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Development</string>
+            <key>provisioningProfiles</key><dict>
+              <key>$BUNDLE_ID_PREFIX.patrolhud</key><string>$APP_PROFILE_NAME</string>
+              <key>$BUNDLE_ID_PREFIX.patrolhud.widget</key><string>$WIDGET_PROFILE_NAME</string>
+            </dict>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/PatrolHUD.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath build/export
+      - uses: actions/upload-artifact@v4
+        if: env.HAVE_SECRETS == 'true'
+        with:
+          name: PatrolHUD-signed-ipa
+          path: build/export/*.ipa
+          if-no-files-found: error
+      - name: Remove keychain and profiles
+        if: always() && env.HAVE_SECRETS == 'true'
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles" "$RUNNER_TEMP"/*.p12 "$RUNNER_TEMP"/*.mobileprovision "$RUNNER_TEMP"/*.plist

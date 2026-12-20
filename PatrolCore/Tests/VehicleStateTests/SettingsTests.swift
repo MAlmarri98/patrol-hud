@@ -1,0 +1,79 @@
+// SettingsTests.swift (WP3). Settings models.
+import Foundation
+import Testing
+import PIDDecoding
+import ELM327
+@testable import VehicleState
+
+@Suite struct SettingsTests {
+    private func roundTrip<T: Codable & Equatable>(_ v: T) throws -> T {
+        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(v))
+    }
+
+    @Test func defaultsAreSensible() {
+        let d = AppSettings.defaults
+        #expect(d.keepAwake)
+        #expect(d.nightMode == .auto)
+        #expect(d.adapter == nil)
+        #expect(d.transport == .demo(.driving))
+        #expect(d.alerts == AlertSettings.defaults)
+        #expect(d.layout == GaugeLayout.default)
+        #expect(d.engine == EngineProfile.petrol48)
+    }
+
+    @Test func defaultsRoundTrip() throws {
+        #expect(try roundTrip(AppSettings.defaults) == AppSettings.defaults)
+    }
+
+    @Test func fullyPopulatedSettingsRoundTrip() throws {
+        var s = AppSettings.defaults
+        s.transport = .bluetooth
+        s.adapter = AdapterRecord(peripheralID: UUID(), name: "OBDII", serviceUUID: "FFF0", writeUUID: "FFF2",
+                                  notifyUUID: "FFF1")
+        s.nightMode = .on
+        s.keepAwake = false
+        s.engine = .diesel30
+        s.alerts.rules[0].warnAbove = 99
+        s.alerts.rules[0].isGenericDefault = false
+        s.layout.strip = [.standard(.load), .custom(UUID())]
+        #expect(try roundTrip(s) == s)
+    }
+
+    @Test func transportChoicesRoundTrip() throws {
+        for scenario in Scenario.allCases {
+            #expect(try roundTrip(TransportChoice.demo(scenario)) == .demo(scenario))
+        }
+        #expect(try roundTrip(TransportChoice.bluetooth) == .bluetooth)
+    }
+
+    @Test func adapterRecordWithoutDiscoveredUUIDs() throws {
+        let r = AdapterRecord(peripheralID: UUID(), name: "Adapter")
+        #expect(r.serviceUUID == nil && r.writeUUID == nil && r.notifyUUID == nil)
+        #expect(try roundTrip(r) == r)
+    }
+
+    @Test func defaultLayout() {
+        let l = GaugeLayout.default
+        #expect(l.left == coolantKey)
+        #expect(l.right == voltageKey)
+        #expect(l.strip.count == 6)
+        #expect(Set(l.strip).count == 6)
+        #expect(!l.strip.contains(rpmKey))
+        #expect(!l.strip.contains(speedKey))
+    }
+
+    @Test func nightModeRawValues() throws {
+        #expect(NightMode.auto.rawValue == "auto")
+        #expect(try roundTrip(NightMode.off) == .off)
+    }
+
+    @Test func engineProfilePresets() throws {
+        for p in [EngineProfile.petrol48, .petrol45, .diesel30] {
+            #expect(try roundTrip(p) == p)
+            #expect(p.idleMaxRPM < p.highMinRPM)
+            #expect(p.highMinRPM < p.redlineRPM)
+            #expect(p.redlineRPM < p.gaugeMaxRPM)
+            #expect(p.name.contains("approx"))
+        }
+    }
+}

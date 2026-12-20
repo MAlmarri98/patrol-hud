@@ -1,0 +1,565 @@
+# PATROL HUD: Technical Plan
+
+Status legend: `planned` | `built` | `changed`. Owner of this file: architect. Visual spec: `docs/DESIGN.md` (ui-ux-designer).
+Plan date: 2026-12-19. Every item below is `planned` unless it says otherwise.
+Status 2026-12-20 (conformance review): WP0-WP9 `built` (stages 1-5 code present; not yet compiled or tested on macOS/CI because the host is Windows). Items that differ from the original plan are marked `changed` and logged in DECISIONS.md.
+
+## 1. Goals and hard rules
+- Native iPhone app, iOS 26 minimum, Swift 6 (strict concurrency), SwiftUI, CoreBluetooth, ActivityKit, WidgetKit, Swift Charts, App Intents. No third-party runtime deps, no backend, no analytics. (XcodeGen is a build-time tool only.)
+- Works with any ELM327-compatible BLE adapter and any Patrol engine. Nothing is hardcoded to one adapter UUID or one engine.
+- **Read-only.** No ECU writes, coding or actuator tests. The only write-like command is mode 04 (clear DTCs). It needs the engine off, verified, plus explicit two-step confirmation.
+- **Never invent a value.** Missing, unsupported, stale or errored data shows `--`. The startup sweep and needle smoothing are decorative only: the digits always show the last real sample.
+- Host is Windows. All protocol, decoding and state logic lives in a pure-Swift package (`PatrolCore`) that compiles and tests on Linux and Windows. Apple-only code lives in the Xcode targets.
+
+## 2. Repository layout and ownership (work packages)
+Every path has exactly **one** owning work package (WP). Other WPs may read or import a path but must not edit it. If you need a change in a file you don't own, ask the owning WP or the architect.
+
+```
+/
+├─ project.yml                         WP0  XcodeGen spec (all targets defined up front)
+├─ Config/
+│  ├─ Base.xcconfig                    WP0  shared settings, Swift 6, iOS 26
+│  ├─ Signing.xcconfig                 WP0  placeholders; `#include? "Signing.local.xcconfig"`
+│  ├─ Features.xcconfig                WP0  PATROL_CARPLAY = NO + derived toggles (sec. 6)
+│  └─ Signing.local.xcconfig           (gitignored; user's DEVELOPMENT_TEAM, BUNDLE_ID_PREFIX)
+├─ PatrolCore/                         SwiftPM package (no Apple-only imports)
+│  ├─ Package.swift                    WP0
+│  ├─ Sources/PIDDecoding/             WP1
+│  ├─ Sources/ELM327/                  WP2
+│  ├─ Sources/VehicleState/            WP3
+│  ├─ Sources/OBDSimulator/            WP4
+│  └─ Tests/{PIDDecodingTests,ELM327Tests,VehicleStateTests,OBDSimulatorTests,IntegrationTests}/
+│                                      each owned by the WP of the matching source target; IntegrationTests = WP4
+├─ App/                                iOS app target "PatrolHUD"
+│  ├─ PatrolHUDApp.swift, AppDelegate.swift, AppModel.swift      WP6
+│  ├─ Services/                        WP6
+│  ├─ Transport/                       WP6  (BLE)
+│  ├─ UI/                              WP5
+│  ├─ LiveActivity/                    WP7
+│  ├─ CarPlay/                         WP8  (every file wrapped in #if CARPLAY_DRIVING_TASK)
+│  ├─ Resources/                       WP5 (Assets, sounds), WP0 creates the folder
+│  ├─ PatrolHUD.entitlements           WP0
+│  └─ PatrolHUD-CarPlay.entitlements   WP8
+├─ Shared/                             compiled into App + Widget
+│  ├─ HUDKit/                          WP5
+│  └─ Activity/                        WP7
+├─ Widget/                             widget extension "PatrolHUDWidget"   WP7
+├─ AppTests/                           app unit tests (UI-free)  per-file owner listed in sec. 8
+├─ scripts/                            WP9
+├─ .github/workflows/                  WP9
+├─ .gitignore                          WP0
+└─ docs/  INDEX.md, PLAN.md, DECISIONS.md (architect) | DESIGN.md (ui-ux-designer) | INSTALL.md, FIRST_DRIVE.md, TESTING_LIMITS.md, README (documenter)
+```
+
+| WP | Scope | Stage | Depends on |
+|---|---|---|---|
+<!-- Status 2026-12-20: every WP below is `built`. -->
+| WP0 | Skeleton: project.yml, xcconfigs, Package.swift, every file in sec. 3-6 created with the signatures below and stub bodies so it compiles | 1 (first, small) | none |
+| WP1 | PIDDecoding: formulas, bitmaps, DTC decode, custom formula parser | 1 | WP0 |
+| WP2 | ELM327: buffering, parsing, client, negotiation, scheduler, rate meter, backoff, raw policy, clear guard, `OBDSession` | 1 (core + demo path), 2 (fallback hardening, raw console, DTC) | WP0, WP1 |
+| WP3 | VehicleState: reducer, staleness, formatter, peak hold, alerts, trips, CSV, stores, throttles, settings | 1 (reducer, formatter, peak hold), 3 (alerts, trips, CSV) | WP0, WP1 |
+| WP4 | OBDSimulator + IntegrationTests | 1 | WP0, WP1; integration tests need WP2 |
+| WP5 | HUDKit + all phone screens (per DESIGN.md) | 1 (dashboard), 2 (diagnostics, console, faults), 3 (trips, alerts settings) | WP0, DESIGN.md |
+| WP6 | App shell, AppModel, BLE transport, services (settings, alerts, screen awake, widget snapshot) | 1 (demo), 2 (BLE), 3 (alerts/trips services) | WP0, WP2, WP3 |
+| WP7 | Live Activity, systemSmall widget, App Intents | 4 | WP3, WP5 (HUDKit), WP6 |
+| WP8 | CarPlay Phase B (flagged) | 5 | WP3, WP5, WP6 |
+| WP9 | CI workflows, scripts | 1 (test CI), 4 (archive jobs) | WP0 |
+
+## 3. PatrolCore package (WP0 writes the signatures, owners fill them in)
+`Package.swift`: `swift-tools-version:6.2`, platforms `.iOS(.v26), .macOS(.v15)`. Library products: `PIDDecoding`, `ELM327`, `VehicleState`, `OBDSimulator`.
+- Dependency graph, acyclic: `PIDDecoding` <- `ELM327` <- `VehicleState`. `OBDSimulator` depends on `PIDDecoding` + `ELM327`.
+- Shared value types (`MetricKey`, `Sample`, `Reading`, `EngineStatus`, `Scenario`, ...) live in `PIDDecoding/CoreTypes.swift`, **owned by WP0**, so every target can use them without a cycle.
+- Tests use **Swift Testing** (`import Testing`), which ships with Swift 6 toolchains on Linux, Windows and macOS.
+- Imports allowed: the Swift stdlib and `Foundation` only (no os.log, Combine, CoreBluetooth or SwiftUI).
+
+### 3.0 CoreTypes (WP0, file `Sources/PIDDecoding/CoreTypes.swift`; changes need architect approval)
+```swift
+public struct PID: Hashable, Sendable, Codable { public let mode: UInt8; public let code: UInt8 }   // e.g. 0x01,0x0C
+public enum MetricID: String, CaseIterable, Sendable, Codable {
+  case rpm, coolant, speed, voltage, load, intakeTemp, throttle, maf, timing, stft1, ltft1 }
+public enum MetricKey: Hashable, Sendable, Codable { case standard(MetricID); case custom(UUID) }
+public enum PollClass: Sendable, Codable { case fast, medium, slow, verySlow }   // intervals in 3.2 scheduler
+public struct Sample: Sendable, Equatable { public let key: MetricKey; public let value: Double; public let date: Date }
+public struct Reading: Sendable, Equatable, Codable { public var value: Double?; public var date: Date?; public var status: Status
+  public enum Status: Sendable, Codable { case fresh, stale, unsupported, missing } }
+public enum EngineStatus: String, Sendable, Codable { case running, off, unknown }   // running: fresh rpm >= 300
+public enum Scenario: String, Sendable, Codable, CaseIterable { case coldStart, idle, driving, overheating, lowVoltage, disconnection }
+public protocol TimeSource: Sendable { func now() -> Date; func sleep(for: Duration) async throws }
+public struct SystemTimeSource: TimeSource { public init() }
+public final class ManualTimeSource: TimeSource, @unchecked Sendable {   // tests: advance(by:) resumes sleepers deterministically
+  public init(start: Date); public func advance(by: Duration) async }
+public protocol LogSink: Sendable { func log(_ e: LogEntry) }
+public struct LogEntry: Sendable { public let date: Date; public let level: Level; public let category: Category; public let message: String
+  public enum Level: Sendable { case debug, info, warning, error }
+  public enum Category: Sendable { case transport, elm, session, alert, trip } }
+```
+
+### 3.1 PIDDecoding (WP1)
+```swift
+public struct MetricSpec: Sendable {
+  public let id: MetricID; public let pid: PID; public let name: String; public let unit: String
+  public let dataBytes: Int; public let range: ClosedRange<Double>; public let decimals: Int; public let pollClass: PollClass
+  public func decode(_ data: [UInt8]) -> Double?          // nil if too few bytes or result out of physical range
+}
+public enum StandardPIDs { public static let all: [MetricSpec]; public static func spec(_ id: MetricID) -> MetricSpec }
+```
+Formulas (A,B = data bytes after the `41 xx` echo). Each must have unit tests at min, max and one known value:
+| Metric | PID | Formula | Class |
+|---|---|---|---|
+| rpm | 010C | (256A+B)/4 | fast |
+| speed | 010D | A km/h | medium |
+| throttle | 0111 | A*100/255 % | medium |
+| load | 0104 | A*100/255 % | medium |
+| coolant | 0105 | A-40 °C | slow |
+| voltage | 0142 | (256A+B)/1000 V; fallback `ATRV` ("12.6V") | slow |
+| intakeTemp | 010F | A-40 °C | verySlow |
+| maf | 0110 | (256A+B)/100 g/s | slow |
+| timing | 010E | A/2-64 ° | slow |
+| stft1 / ltft1 | 0106 / 0107 | (A-128)*100/128 % | verySlow |
+
+```swift
+public struct SupportedPIDs: Sendable, Equatable, Codable {
+  public init()
+  public mutating func merge(base: UInt8, bitmap: [UInt8])   // base 0x00/0x20/0x40, 4 bytes
+  public func supports(_ code: UInt8) -> Bool                  // mode 01
+  public func shouldQuery(nextBase base: UInt8) -> Bool        // bit 0x20/0x40 set
+}
+public struct DTC: Hashable, Sendable, Codable { public let code: String; public let kind: Kind   // "P0123"
+  public enum Kind: Sendable, Codable { case stored /*03*/, pending /*07*/ }
+  public static func decode(_ hi: UInt8, _ lo: UInt8, kind: Kind) -> DTC? }   // 0x0000 -> nil
+public struct FormulaExpression: Sendable, Codable {          // custom PIDs: A..H, numbers, + - * / ( )
+  public init(parsing text: String) throws(FormulaError)
+  public func evaluate(_ bytes: [UInt8]) -> Double?            // nil on missing byte or divide by zero
+}
+public struct CustomPID: Identifiable, Sendable, Codable {
+  public var id: UUID; public var name: String; public var unit: String
+  public var header: String?        // optional ATSH value, e.g. "7E1"
+  public var command: String        // hex, e.g. "2101" or "221234"; must pass RawCommandPolicy
+  public var dataOffset: Int        // index of byte A after the positive-response echo bytes
+  public var formula: FormulaExpression; public var range: ClosedRange<Double>
+  public var pollClass: PollClass   // .slow or .verySlow only
+  public var enabled: Bool }
+```
+No Nissan-specific PIDs ship (no gearbox temp etc.). The user adds them as `CustomPID`.
+
+### 3.2 ELM327 (WP2)
+```swift
+// Transport contract, implemented by BLETransport (app) and SimulatedELM327.
+public protocol OBDTransport: Sendable {
+  var states: AsyncStream<TransportState> { get }   // created once per instance; single consumer = OBDSession
+  var inbound: AsyncStream<[UInt8]> { get }         // arbitrary chunking (BLE notifications)
+  func open() async throws(TransportError)          // returns when writable; may wait indefinitely for the device (BLE pending connect); cancellable
+  func close() async
+  func send(_ bytes: [UInt8]) async throws(TransportError)   // transport handles MTU chunking
+}
+public enum TransportState: Sendable, Equatable { case idle, connecting, connected(name: String), disconnected(reason: String?), unavailable(TransportUnavailable) }
+public enum TransportUnavailable: Sendable, Equatable { case bluetoothOff, unauthorized, unsupported, noAdapterSelected }
+public enum TransportError: Error, Sendable, Equatable { case notConnected, unavailable(TransportUnavailable), noSerialCharacteristic, writeFailed(String), cancelled }
+// Implementers expose `states`/`inbound` as `nonisolated let` streams (actors) or immutable lets (classes).
+
+public struct ResponseAccumulator: Sendable {        // buffers until '>'; strips \0, \r\n -> line breaks
+  public mutating func append(_ bytes: [UInt8]) -> [String]   // zero or more complete raw responses
+  public mutating func reset() }
+public enum ELMResponse: Sendable, Equatable {
+  case ok, text(String)                 // ATI, ATDPN, ATRV, ...
+  case data([[UInt8]])                  // one payload per ECU line; ISO-TP multi-frame reassembled
+  case noData, unableToConnect, busInitError, stopped, canError, bufferFull, busBusy, unknownCommand /* "?" */
+  case error(String) }
+public enum ResponseParser {
+  // Strips "SEARCHING...", "BUS INIT: ...OK", echo lines. Accepts spaced/unspaced hex. Handles CAN multi-frame
+  // ("00A" + "0:" "1:" lines). For OBD requests keeps only lines whose first bytes match (mode+0x40, pid); the rest are dropped.
+  public static func parse(_ raw: String, for command: String) -> ELMResponse }
+public enum OBDProtocol: Int, Sendable, Codable, CaseIterable { case auto = 0, j1850pwm, j1850vpw, iso9141, kwpSlow, kwpFast, can11_500, can29_500, can11_250, can29_250
+  public init?(atdpn: String)            // "A6" / "6"
+  public var isCAN: Bool; public var isKLine: Bool; public var defaultHeader: String?   // verify vs ELM327 datasheet
+  public var initTimeout: Duration; public var requestTimeout: Duration }            // K-line: long init (~12 s) and ~3 s requests
+
+public actor ELM327Client {               // ONE request in flight, always
+  public init(transport: any OBDTransport, time: any TimeSource, log: any LogSink)
+  public func send(_ command: String, timeout: Duration) async throws(ELMError) -> ELMResponse }
+public enum ELMError: Error, Sendable, Equatable { case timeout, disconnected, transport(TransportError), stoppedTwice }
+```
+Client rules: clear the accumulator before each send. Append `\r`. On `STOPPED`, retry once. On timeout, wait up to 1 s for a late `>`, then discard it; late or mismatched responses never get attributed to the next request (the parser echo check also enforces this).
+
+```swift
+// Pure, synchronous: unit-testable without I/O.
+public struct NegotiationMachine: Sendable {
+  public init(remembered: OBDProtocol?)
+  public enum Step: Sendable, Equatable { case send(String, timeout: Duration), succeeded(OBDProtocol), failed(reason: String) }
+  public mutating func start() -> Step
+  public mutating func next(after: Result<ELMResponse, ELMError>) -> Step }
+```
+Sequence:
+1. If a protocol is remembered: `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP{n}`, `0100`. If that fails, fall through to step 2.
+2. Full init: `ATZ` (1.5 s), `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`, `0100` (10 s timeout, tolerates SEARCHING), then `ATDPN`, which is logged and its result remembered.
+3. If `0100` fails (NO DATA, UNABLE TO CONNECT, BUS INIT ERROR, timeout): for n in [3,4,5,6,7,8,9], send `ATSP{n}` + `0100` with `n.initTimeout`. Stop at the first positive `41 00`.
+4. If everything fails: `.failed`. The session backs off and retries (ignition may be off).
+Also on success: `ATI` (version, for diagnostics), `0100`/`0120`/`0140` bitmaps, and `0142` support decides voltage source = PID or `ATRV`.
+
+```swift
+public struct PollItem: Sendable, Equatable { public let key: MetricKey; public let command: String; public let header: String?; public let pollClass: PollClass }
+public struct PollScheduler: Sendable {       // deadline-based, deterministic
+  public init(items: [PollItem])              // only supported/enabled items; never unsupported ones
+  public mutating func next(now: Date) -> PollItem   // most overdue by (now-last)/interval; fall back to fast
+  public mutating func didComplete(_ item: PollItem, at: Date) }
+// Intervals: fast = every free slot, medium 0.5 s, slow 3 s, verySlow 5 s. Expected ratio at ~5 req/s: rpm >= 2x speed >= slow.
+public struct SampleRateMeter: Sendable { public mutating func record(_ key: MetricKey, at: Date); public func rate(_ key: MetricKey?, now: Date) -> Double }  // 5 s window, nil key = total
+public struct BackoffPolicy: Sendable { public init(base: Duration = .seconds(1), max: Duration = .seconds(60)); public mutating func nextDelay() -> Duration; public mutating func reset() }  // x2 + jitter
+public enum RawCommandPolicy {
+  public static func validate(_ cmd: String) -> Result<RawCommand, RawRejection> }
+public struct RawCommand: Sendable { public let text: String; public let requiresReinit: Bool }   // ATZ/ATD/ATWS/ATE/ATL/ATS/ATH/ATSP/ATCAF/ATSH -> reinit after console
+public enum RawRejection: Error, Sendable { case writeService(UInt8), forbiddenAT(String), clearUseDedicatedFlow, malformed }
+// Allowed OBD services: 01,02,03,05,06,07,09,0A,19,21,22. Rejected: 04 (use clear flow), 08,10,11,14,27,2E,2F,31,34-37,3B,3D and anything else.
+// Rejected AT: ATPP* (EEPROM), ATBRD/ATBRT, ATMA/ATMR/ATMT (monitor floods), ATWM, ATPB. Other AT allowed.
+public enum ClearDTCGuard {                  // engine verified OFF = an rpm sample < 2 s old (proves ECU responds) with value < 100
+  public static func check(lastRPM: Sample?, confirmed: Bool, now: Date) -> Result<Void, ClearDTCError> }
+  // nil or old sample -> .engineStateUnknown; >= 100 -> .engineRunning; !confirmed -> .notConfirmed. Session fetches a fresh 010C first.
+public enum ClearDTCError: Error, Sendable { case engineRunning, engineStateUnknown, notConfirmed, failed(String) }
+
+public actor OBDSession {
+  public init(transport: any OBDTransport, settings: SessionSettings, time: any TimeSource = SystemTimeSource())
+  public var events: AsyncStream<SessionEvent> { get }       // single consumer: AppModel
+  public func start()                                        // connect -> negotiate -> discover -> poll; auto-reconnect w/ BackoffPolicy on errors
+  public func stop() async
+  public func update(settings: SessionSettings)              // custom PIDs, enabled metrics
+  public func readDTCs() async throws(SessionError) -> [DTC] // modes 03 + 07, queued between polls
+  public func clearDTCs(confirmed: Bool) async throws(ClearDTCError)   // mode 04 only after ClearDTCGuard passes
+  public func sendRaw(_ text: String) async throws(SessionError) -> String  // policy-checked, raw text minus '>'
+  public func setConsoleMode(_ on: Bool) async   // on: pause polling; off: re-init if any requiresReinit command ran, then resume
+}
+public struct SessionSettings: Sendable, Codable { public var rememberedProtocol: OBDProtocol?; public var customPIDs: [CustomPID]; public var disabledMetrics: Set<MetricID> }
+public enum SessionEvent: Sendable { case state(SessionState), sample(Sample), unsupported(MetricKey), diagnostics(Diagnostics), protocolLearned(OBDProtocol), log(LogEntry) }
+public enum SessionState: Sendable, Equatable { case idle, connecting, initializing(String), negotiating(OBDProtocol?), discovering, polling, waitingForECU(retryIn: Duration), reconnecting(attempt: Int, retryIn: Duration), unavailable(TransportUnavailable) }
+public enum SessionError: Error, Sendable { case notReady, rejected(RawRejection), elm(ELMError), noData }
+public struct Diagnostics: Sendable, Equatable { public var adapterName: String?; public var elmVersion: String?; public var protocolDescription: String?
+  public var voltageSource: VoltageSource; public var totalRateHz: Double; public var rateHz: [MetricKey: Double]
+  public var supported: SupportedPIDs; public var timeouts: Int; public var noData: Int; public var lastError: String? }
+public enum VoltageSource: Sendable, Equatable { case pid0142, atrv, none }
+```
+Session error handling:
+- Backoff applies only to *failures*: transport errors, init or negotiation failure, or 3 consecutive timeouts (then a fast re-init, and a transport reopen if that also fails).
+- Waiting for an absent adapter is `open()` blocking. It does not count as a failure.
+- A NO DATA for one PID 3 times in a row demotes it to `.unsupported` for the rest of the session.
+- User commands (DTC, raw, clear) wait in a priority queue that runs between polls. Polling pauses while the raw console is open, and the session re-inits after any `requiresReinit` command.
+- Custom PIDs with a header: `ATSH x` -> request -> `ATSH defaultHeader`.
+
+### 3.3 VehicleState (WP3)
+```swift
+public enum ConnectionStatus: String, Sendable, Codable { case demo, disconnected, connecting, connected, polling }
+public enum AlertLevel: Int, Sendable, Codable, Comparable { case none, warning, critical }
+public enum RPMBand: String, Sendable, Codable { case idle, cruise, high
+  public static func classify(_ rpm: Double?, profile: EngineProfile) -> RPMBand? }
+public struct EngineProfile: Sendable, Codable, Equatable {   // user-editable, approximate presets, not Nissan specs
+  public var name: String; public var gaugeMaxRPM: Double; public var redlineRPM: Double; public var idleMaxRPM: Double; public var highMinRPM: Double
+  public static let petrol48, petrol45, diesel30: EngineProfile }   // e.g. 7000/6000/1000/4000; diesel 5000/4200/900/3000
+
+public struct VehicleSnapshot: Sendable, Equatable, Codable {
+  public var readings: [MetricKey: Reading]; public var engine: EngineStatus; public var connection: ConnectionStatus
+  public var alerts: [ActiveAlert]; public var maxAlert: AlertLevel; public var updated: Date
+  public func reading(_ k: MetricKey) -> Reading }            // .missing if absent
+public struct VehicleStateReducer: Sendable {
+  public init(staleAfter: [PollClass: Duration] = [.fast: .seconds(2), .medium: .seconds(3), .slow: .seconds(10), .verySlow: .seconds(15)])
+  public mutating func apply(_ e: SessionEvent)               // samples, unsupported, state
+  public func snapshot(now: Date, alerts: [ActiveAlert]) -> VehicleSnapshot }   // recomputes staleness
+public enum ReadingFormatter { public static func string(_ r: Reading, decimals: Int) -> String }   // "--" unless .fresh
+public struct PeakHold: Sendable { public init(hold: Duration = .seconds(3)); public mutating func update(_ v: Double?, at: Date) -> Double? }
+// `changed` 2026-12-20: the dashboard marker is drawn by WP5 `PeakTracker` (App/UI/Dashboard/GaugeMotion.swift; 5 s hold, 400 rpm/s decay, per DESIGN.md).
+// Core PeakHold stays as a tested utility; AppModel must not keep a second, unused peak value.
+
+public struct ThresholdRule: Identifiable, Sendable, Codable, Equatable {
+  public var id: UUID; public var metric: MetricKey; public var warnAbove: Double?; public var critAbove: Double?
+  public var warnBelow: Double?; public var critBelow: Double?; public var requiresEngineRunning: Bool; public var hysteresis: Double
+  public var isGenericDefault: Bool }   // UI labels it: "Generic default, not a Nissan specification"
+public struct AlertSettings: Sendable, Codable, Equatable { public var rules: [ThresholdRule]; public var consecutiveSamples: Int /*3*/; public var renotifyAfter: Duration /*5 min*/
+  public static let defaults: AlertSettings }  // coolant warn>105 crit>112 (hyst 2); voltage warn<13.0 / >15.0 running-only (hyst 0.2)
+public struct ActiveAlert: Sendable, Codable, Equatable, Identifiable { public var id: UUID /*rule id*/; public var metric: MetricKey; public var level: AlertLevel; public var value: Double; public var since: Date }
+public enum AlertTransition: Sendable, Equatable { case raised(ActiveAlert), escalated(ActiveAlert), cleared(UUID) }
+public struct AlertEngine: Sendable {
+  public init(settings: AlertSettings)
+  public mutating func evaluate(_ s: Sample, engine: EngineStatus) -> [AlertTransition]   // N consecutive to raise; N inside (hyst) to clear
+  public var active: [ActiveAlert] { get } }
+
+public struct TripRow: Sendable, Codable, Equatable { public var date: Date; public var values: [MetricKey: Double] }   // absent key = no data
+public struct Trip: Identifiable, Sendable, Codable { public var id: UUID; public var start: Date; public var end: Date?; public var rows: [TripRow]; public var summary: TripSummary }
+public struct TripSummary: Sendable, Codable, Equatable { public var duration: Duration; public var distanceKm: Double?; public var maxRPM: Double?; public var maxCoolant: Double?; public var minVoltage: Double? }
+public struct TripRecorder: Sendable {         // auto start: engine running 10 s; auto end: off/disconnected 60 s; 1 Hz rows (last value per second)
+  public mutating func apply(_ s: Sample, engine: EngineStatus, now: Date) -> TripEvent?
+  public mutating func forceEnd(now: Date) -> Trip? }
+public enum TripEvent: Sendable { case started(UUID), ended(Trip) }
+public enum CSVExporter { public static func csv(_ t: Trip, names: [MetricKey: (name: String, unit: String)]) -> String }  // ISO8601 time, elapsed_s, one column per metric, empty cell if absent, RFC 4180 quoting
+public protocol TripStore: Sendable { func save(_ t: Trip) throws; func list() throws -> [TripSummaryRef]; func load(_ id: UUID) throws -> Trip; func delete(_ id: UUID) throws }
+public struct TripSummaryRef: Sendable, Codable, Identifiable { public var id: UUID; public var start: Date; public var summary: TripSummary }
+public final class FileTripStore: TripStore, @unchecked Sendable { public init(directory: URL) }   // one JSON per trip + index.json
+
+public struct ChangeThrottle: Sendable {      // Live Activity / widget: publish only on meaningful change
+  public init(minInterval: Duration, heartbeat: Duration, deltas: [MetricKey: Double])
+  public mutating func shouldPublish(_ s: VehicleSnapshot, now: Date) -> Bool }
+  // LA: min 5 s, heartbeat 60 s, coolant 2 °C, voltage 0.2 V; alert/engine/connection change bypasses minInterval
+public struct RefreshGate: Sendable { public init(minInterval: Duration); public mutating func allow(now: Date) -> Bool }   // CarPlay: 10 s, never bypassed
+
+public struct GaugeLayout: Sendable, Codable, Equatable { public var left: MetricKey; public var right: MetricKey; public var strip: [MetricKey] /*<= 6*/
+  public static let `default`: GaugeLayout }   // center = RPM arc + speed (fixed); left coolant, right voltage; strip load, throttle, IAT, MAF, timing, STFT
+public struct AppSettings: Sendable, Codable, Equatable {
+  public var session: SessionSettings; public var alerts: AlertSettings; public var layout: GaugeLayout; public var engine: EngineProfile
+  public var transport: TransportChoice; public var adapter: AdapterRecord?; public var keepAwake: Bool; public var nightMode: NightMode
+  public static let defaults: AppSettings }
+public enum TransportChoice: Sendable, Codable, Equatable { case demo(Scenario), bluetooth }
+public struct AdapterRecord: Sendable, Codable, Equatable { public var peripheralID: UUID; public var name: String; public var serviceUUID: String?; public var writeUUID: String?; public var notifyUUID: String? }
+public enum NightMode: String, Sendable, Codable { case auto, on, off }
+```
+The remembered protocol is stored only in `SessionSettings.rememberedProtocol`. AppModel writes it when it receives `SessionEvent.protocolLearned`.
+
+### 3.4 OBDSimulator (WP4)
+```swift
+public actor SimulatedELM327: OBDTransport {
+  public init(scenario: Scenario, options: SimOptions = .init(), time: any TimeSource = SystemTimeSource())
+  public func setScenario(_ s: Scenario) }
+public struct SimOptions: Sendable { public var failAutoDetect = false; public var workingProtocol: OBDProtocol = .can11_500
+  public var kLineInitDelay: Duration = .seconds(3); public var supportsPID42 = true; public var splitChunkSize: ClosedRange<Int> = 1...20
+  public var responseLatency: Duration = .milliseconds(60); public var seed: UInt64 = 1 }
+```
+- Behaves like a real ELM327 at the text level: echo until ATE0, `SEARCHING...`, `BUS INIT: ...OK` on K-line, `NO DATA` for unsupported PIDs, `?` for unknown commands. Bitmaps are consistent with the PIDs it supports, and responses arrive split into random chunks.
+- Scenarios are time-based physical models:
+  - coldStart: coolant climbs from 15 °C.
+  - idle: about 750 rpm.
+  - driving: rpm and speed cycles.
+  - overheating: coolant ramps past 112 °C.
+  - lowVoltage: 12.4 V while running.
+  - disconnection: closes the transport periodically, and `open()` fails twice before it succeeds.
+- Mode 03/07 return a fixed set of demo DTCs. Mode 04 clears them.
+- IntegrationTests run `OBDSession` against the simulator with a manual `TestTimeSource` for every scenario: fallback to protocol 3 with slow init, alert raise/clear, ATRV fallback, reconnect with backoff, and no values after disconnect (stale -> `--`).
+
+### 3.5 WP0 contract deltas (as built, 2026-12-19; the stub source is authoritative where it differs from 3.0-3.4)
+- Public memberwise-style `init`s on every cross-module value type (Swift does not synthesize public inits).
+- `Equatable` added to `SessionSettings`, `CustomPID`, `FormulaExpression`, `RawCommand`, `RawRejection`, `ClearDTCError` and `SessionError`. `PollClass` is `Hashable`.
+- New `FormulaError` (thrown by `FormulaExpression.init(parsing:)`). `FormulaExpression` is `Codable` as its source text.
+- `PollScheduler.next(...)` returns an optional (nil means nothing is due).
+- `OBDSession.events` is a `nonisolated let` stream, built with `AsyncStream.makeStream`. The same pattern applies to transport `states`/`inbound`.
+- `AlertLevel` is `Comparable` through a manual `<` (none < warning < critical).
+- `LogEntry.Level` and `LogEntry.Category` have `String` raw values.
+- Added `NullLogSink`, `Duration.timeInterval`, `Date.adding(_:)`, `ManualTimeSource.pendingSleepers` (test aid), `TripStoreError`, `AlertSettings.coolantRuleID` / `voltageRuleID` and `PID.command` (for example "010C").
+- App/Shared: `WidgetSnapshot` is `Sendable` and `Equatable`, and `PatrolActivityAttributes.ContentState` is `Sendable`. `AppModel` has an internal `init(settingsStore:trips:)` for tests (`shared` uses it), and `trips` is a `let`.
+- App helper types: `CharacteristicInfo` (with `Prop`), `SerialCandidate`, `DiscoveredAdapter`, `LastReadingsEntry` / `LastReadingsProvider`, and `LiveActivityController.contentState(for:profile:)` (static, pure, used by `LiveActivityMappingTests`).
+- `Tests/PIDDecodingTests/CoreTypesTests.swift` is owned by WP0. The other test targets hold placeholder files that their WP replaces.
+
+## 4. App target "PatrolHUD" (Apple frameworks)
+### 4.1 Shell and services (WP6)
+```swift
+@MainActor @Observable final class AppModel {
+  static let shared: AppModel
+  private(set) var snapshot: VehicleSnapshot; private(set) var sessionState: SessionState; private(set) var diagnostics: Diagnostics
+  private(set) var log: [LogEntry]   /* ring buffer 500 */;  var settings: AppSettings   // didSet persists + pushes to session
+  func startSession(); func stopSession()
+  func readDTCs() async throws -> [DTC]; func clearDTCs(confirmed: Bool) async throws(ClearDTCError); func sendRaw(_ s: String) async throws -> String
+  func setConsoleMode(_ on: Bool)            // RawConsoleView onAppear/onDisappear
+  func addSink(_ s: any SnapshotSink)
+  var trips: any TripStore { get } }
+@MainActor protocol SnapshotSink: AnyObject { func publish(_ snapshot: VehicleSnapshot, transitions: [AlertTransition]) }
+```
+- AppModel owns `OBDSession`, `VehicleStateReducer`, `AlertEngine`, `TripRecorder` and `PeakHold`.
+- It ticks staleness at 2 Hz and fans out to the sinks: AlertNotifier, SharedSnapshotWriter, LiveActivityController, and CarPlay (when the flag is on).
+- Transport: `TransportChoice.demo` -> `SimulatedELM327`, `.bluetooth` -> `BLETransport`. CoreBluetooth is created lazily, so the Simulator and tests never touch it.
+- Changing `settings.transport` from demo to demo only calls `setScenario` (a live switch). Any other change stops the session and restarts it with the new transport.
+- `App/PatrolHUDApp.swift`: `@main`, `@UIApplicationDelegateAdaptor`, root scene, `scenePhase` handling.
+- `App/AppDelegate.swift`: handles `launchOptions[.bluetoothCentrals]` (creates the BLE transport early for state restoration), notification delegate, and, under `#if CARPLAY_DRIVING_TASK`, `application(_:configurationForConnecting:options:)` returning the CarPlay scene config for role `.carTemplateApplication`.
+- `App/Services/SettingsStore.swift`: JSON in Application Support, file protection `.completeUntilFirstUserAuthentication` (needs to work while locked and in CarPlay).
+- `App/Services/AlertNotifier.swift` (SnapshotSink):
+  - Sends a local `UNNotification` (category `alert`) on raise or escalate, with a re-notify cooldown.
+  - Plays a sound with AVAudioPlayer in the foreground. The audio session is activated only while playing, `.playback` + `.duckOthers`, and deactivated afterwards.
+  - Requests authorization on first session start.
+- `App/Services/ScreenAwakeController.swift`: `isIdleTimerDisabled = keepAwake && polling && foreground`.
+- `App/Services/SharedSnapshotWriter.swift` (SnapshotSink):
+  - Writes a `WidgetSnapshot` to the App Group at most once per 60 s and at session end.
+  - Calls `WidgetCenter.reloadTimelines(ofKind:)` at most once per 15 min and at session end.
+- `App/Services/AppFileLocations.swift`: Application Support / App Group URLs and file protection helpers.
+
+### 4.2 BLE transport (WP6)
+- `App/Transport/BLETransport.swift`: `final class BLETransport: NSObject, OBDTransport, @unchecked Sendable`.
+  - Uses its own serial queue and `CBCentralManager(options: [RestoreIdentifierKey: "patrolhud.central"])`.
+  - Restores the remembered peripheral via `retrievePeripherals(withIdentifiers:)`.
+  - `open()` issues a pending `connect` with no timeout (iOS completes it in the background when the adapter appears), then discovers. On disconnect it re-issues the pending connect.
+  - Chunks writes to `maximumWriteValueLength(for:)` and prefers `.withoutResponse`.
+- `App/Transport/SerialCharacteristicSelector.swift`: pure ranking over `struct CharacteristicInfo { service: String; uuid: String; properties: Set<Prop> }`.
+  - Skips SIG services (1800, 1801, 180A, 180F).
+  - Prefers a single characteristic with notify+write, then a notify+write pair in the same service.
+  - Common UUIDs (FFF0, FFE0, 18F0, E7810A71-...) are ranking hints only.
+  - If several candidates remain, probe each with `ATI\r` and expect "ELM" within 2 s.
+  - Caches the winner in `AdapterRecord` and re-validates it on connect.
+- `App/Transport/BLEScanner.swift`: foreground-only `scanForPeripherals(withServices: nil)` for the picker. It lists every device by RSSI and shows name hints (OBD, ELM, V-LINK, VEEPEAK, OBDLINK, VGATE, VLINKER) first.
+- `App/Transport/AdapterStore.swift`: reads and writes `AdapterRecord` via SettingsStore.
+- Info.plist (set in project.yml by WP0):
+  - `NSBluetoothAlwaysUsageDescription`
+  - `UIBackgroundModes: [bluetooth-central]`
+  - `NSSupportsLiveActivities: YES`
+  - `UIApplicationSceneManifest { UIApplicationSupportsMultipleScenes: YES }`
+  - `NSUserActivityTypes` as needed by the intents
+
+### 4.3 Phone UI (WP5; visuals strictly per docs/DESIGN.md)
+```
+App/UI/RootView.swift                       tab/nav shell: Dashboard | Trips | Faults | Diagnostics | Settings
+App/UI/Dashboard/DashboardView.swift        portrait + landscape layouts, TimelineView(.animation) for 60 fps
+App/UI/Dashboard/RPMArcGauge.swift          segmented arc, redline from EngineProfile, peak-hold marker (`changed`: WP5 PeakTracker, reset on long-press and trip start), speed inside
+App/UI/Dashboard/SideGauge.swift            coolant / voltage (any MetricKey per GaugeLayout)
+App/UI/Dashboard/SecondaryStrip.swift       up to 6 small gauges
+App/UI/Dashboard/StartupSweep.swift         decorative needle sweep; digits show "--" during sweep
+App/UI/Dashboard/ConnectionBanner.swift     session state, unavailable reasons, demo badge
+App/UI/Layout/GaugeLayoutEditor.swift       pick metrics for left/right/strip (supported + custom only)
+App/UI/Trips/TripListView.swift, TripDetailView.swift (Swift Charts: rpm, speed, coolant, voltage; ShareLink CSV via Transferable file)
+App/UI/Faults/FaultCodesView.swift          stored + pending, read; clear = engine-off check + 2-step destructive confirm
+App/UI/Diagnostics/DiagnosticsView.swift    adapter, ELM version, ATDPN, voltage source, true Hz total + per metric, counters, log
+App/UI/Diagnostics/RawConsoleView.swift     command field, history, policy rejections shown inline
+App/UI/Settings/SettingsView.swift, ThresholdsView.swift (labelled "generic defaults, not Nissan specs"), CustomPIDEditor.swift (with "Test" probe),
+                AdapterPickerView.swift, EngineProfileView.swift, DemoScenarioPicker.swift
+Shared/HUDKit/HUDTheme.swift                colors, fonts (monospaced digits), glow, night dimming, Reduce Motion
+Shared/HUDKit/ArcGaugeShape.swift           segmented arc + ticks (reused by widget, LA, CarPlay renderer)
+Shared/HUDKit/MiniArcGauge.swift            small arc for LA small family, widget, CarPlay images
+Shared/HUDKit/NeedleSmoother.swift          critically damped interpolation between real samples; snaps when Reduce Motion
+```
+Smoothing applies to the arc and needle only. Numbers show the latest real sample through `ReadingFormatter`.
+
+### 4.4 Live Activity, widget, intents (WP7, stage 4)
+```swift
+// Shared/Activity/PatrolActivityAttributes.swift (App + Widget)
+struct PatrolActivityAttributes: ActivityAttributes {
+  struct ContentState: Codable, Hashable { var coolant: Double?; var voltage: Double?; var rpmBand: RPMBand?; var engine: EngineStatus
+    var alertLevel: AlertLevel; var alertText: String?; var connection: ConnectionStatus; var updated: Date }
+  var title: String }   // "PATROL HUD"
+// Shared/Activity/WidgetSnapshot.swift + AppGroup.swift
+struct WidgetSnapshot: Codable { var coolant: Double?; var voltage: Double?; var rpm: Double?; var speed: Double?; var alertLevel: AlertLevel; var updated: Date }
+enum AppGroup { static let id: String /* from Info.plist key PatrolAppGroupID = $(APP_GROUP_ID) */; static func snapshotURL() -> URL? }
+```
+- `App/LiveActivity/LiveActivityController.swift` (SnapshotSink):
+  - `start()`, `end()`, and updates gated by `ChangeThrottle`.
+  - `staleDate = now + 2 min`. Views show `--` when `context.isStale`.
+  - Ends the activity on session stop.
+  - The system ends activities after about 8 h. If the session is still polling when that happens, the controller starts a new activity on the next foreground or next intent. It never loops in the background.
+  - If `ActivityAuthorizationInfo().areActivitiesEnabled` is false, it logs that and does nothing else.
+- `App/LiveActivity/SessionIntents.swift`:
+  - `StartPatrolSessionIntent: LiveActivityIntent` calls `AppModel.shared.startSession()` and starts the activity. A LiveActivityIntent runs in the app process, which allows starting while backgrounded.
+  - `StopPatrolSessionIntent`.
+  - `PatrolShortcuts: AppShortcutsProvider`, used for the Shortcuts automation "When CarPlay connects".
+- `Widget/PatrolWidgetBundle.swift`: `@main` bundle containing the two below.
+- `Widget/PatrolLiveActivity.swift`:
+  - `ActivityConfiguration(for: PatrolActivityAttributes.self)` with a lock screen view, the required Dynamic Island compact/minimal/expanded views, and `.supplementalActivityFamilies([.small])`.
+  - Switches on `@Environment(\.activityFamily)`. `.small` is the CarPlay Dashboard and Watch Smart Stack size: mini arcs for coolant and voltage, engine status, alert state.
+- `Widget/LastReadingsWidget.swift`: `StaticConfiguration`, `.supportedFamilies([.systemSmall])`. It reads `WidgetSnapshot` from the App Group and shows absolute "As of HH:mm" (`changed` 2026-12-20: no relative time, per DESIGN section 13). With no file, it shows `--`. No `disfavoredLocations`: it shows useful info in CarPlay and does not exist mainly to launch the app.
+- The widget target links `VehicleState`, and through it `ELM327` and `PIDDecoding`, for enums and `ReadingFormatter`. It also compiles `Shared/`.
+
+### 4.5 CarPlay Phase B (WP8, stage 5, flag `CARPLAY_DRIVING_TASK`, off by default) `built`, tabs `changed` 2026-12-20
+```
+App/CarPlay/CarPlaySceneDelegate.swift      CPTemplateApplicationSceneDelegate; forwards connect/disconnect to the coordinator
+App/CarPlay/CarPlayTemplateBuilder.swift    CPTabBarTemplate(tabs: [Engine CPGridTemplate, Status CPListTemplate, Faults CPListTemplate]) (count <= CPTabBarTemplate.maximumTabCount)
+App/CarPlay/CarPlayGaugeRenderer.swift      ImageRenderer(HUDKit MiniArcGauge) at given point size x carTraitCollection.displayScale; light+dark via UIImageAsset
+App/CarPlay/CarPlayCoordinator.swift        SnapshotSink; RefreshGate(10 s) for every template update (no bypass, alerts included); holds CPInterfaceController; starts session if idle; CarPlay notification category
+App/PatrolHUD-CarPlay.entitlements          com.apple.developer.carplay-driving-task = true (+ App Group)
+```
+- Engine grid: at most 8 buttons (coolant, voltage, RPM band idle/cruise/high, engine, alerts). Icons are 40x40 pt mini arcs. Tapping pushes one detail CPListTemplate; push is guarded so depth stays at 2 or less.
+- Status list: first item is a `CPListImageRowItem` with gauge images clamped to `CPListImageRowItem.maximumImageSize`, then `CPListItem`s ("Coolant 92 °C", detail "updated 10:42:05") at `CPListItem.maximumImageSize`. At most 12 items.
+- Faults list: read-only stored DTCs, read once per CarPlay connection (`readDTCs()`), at most 12 items. No clearing in CarPlay.
+- No real-time tachometer, no custom canvas or video, no settings, no raw console, no DTC clearing, and no text telling the driver to use the phone ("Adapter not connected", not "open the app").
+- Notifications in CarPlay: request with `.carPlay` and create the category with `.allowInCarPlay`, only when the flag is on.
+
+## 5. Apple CarPlay Developer Guide findings (read 2026-12-19; edition dated October 2026)
+- Phase A works without any entitlement. Widgets and Live Activities appear in CarPlay on iOS 26:
+  - Live Activity needs `.supplementalActivityFamilies([.small])`. Without it, CarPlay falls back to the compact leading/trailing views.
+  - Widget needs `.supportedFamilies([.systemSmall])`. `.disfavoredLocations([.carPlay], for:)` is only for non-functional widgets. A widget can launch the app in CarPlay only if the app is a CarPlay app.
+- CarPlay is usually used with the iPhone locked. Files with `NSFileProtectionComplete` / `CompleteUnlessOpen` and when-unlocked Keychain items are unreadable then, so all shared and app files use `.completeUntilFirstUserAuthentication`.
+- Entitlement `com.apple.developer.carplay-driving-task` (iOS 14+):
+  - Requested at developer.apple.com/carplay, which means agreeing to the CarPlay Entitlement Addendum. It needs a provisioning profile with the CarPlay capability and manual signing.
+  - Once present, the icon appears for all users. CarPlay categories can't be combined.
+- Driving-task rules:
+  - Tasks must actually help the drive. Use templates only (no custom maps or real-time video).
+  - **Do not refresh data items more than once every 10 s (explicitly: no real-time engine data).**
+  - No unrelated settings or maintenance features. No out-of-vehicle use cases. Never ask the driver to pick up the iPhone. Every flow must be possible without the iPhone.
+- Templates: an unsupported template throws at runtime. Driving task supports the Grid, List, Tab bar, Information, Alert, Action sheet and POI templates. We use only Tab bar, Grid and List.
+- Depth limit for driving task: 2 templates on iOS 26.3 and earlier, 3 on iOS 26.4 and later, counting the root. **We design for 2.**
+- Grid: up to 8 buttons. List: be ready for the car limiting it to 12 items. Read `maximumImageSize` on `CPListItem` / `CPListImageRowItem`. Tab bar: up to 5 tabs for non-audio apps, but read `maximumTabCount`.
+- Image maximum sizes (points; px = 3x/2x):
+
+  | Element | Max size |
+  |---|---|
+  | Contact action button | 50x50 |
+  | Grid icon | 40x40 (120/80 px) |
+  | Now playing button | 20x20 |
+  | Tab bar icon | 24x24 |
+  | Voice control | 150x150 |
+
+  Provide 2x/3x and light/dark images (UIImageAsset when rendering in code). Use `carTraitCollection.displayScale`.
+- A CarPlay scene can be declared dynamically or in the manifest (`CPTemplateApplicationSceneSessionRoleApplication`, `CPTemplateApplicationScene`). The app may launch **only** on the CarPlay screen, so handle that.
+- Notifications are allowed for driving-task apps since iOS 18.4. They need the `.carPlay` authorization option and an `.allowInCarPlay` category. Use them sparingly.
+- Audio: activate the session only at the moment of playback.
+- Testing: CarPlay Simulator ships in Xcode 27 Device Hub (needs a USB-connected iPhone), or as a standalone app in Additional Tools for Xcode. A Mac is needed. No Windows path.
+
+## 6. Build configuration (WP0)
+- `project.yml` targets:
+  - `PatrolHUD` (app): sources `App/` + `Shared/`, packages PatrolCore (all 4 products).
+  - `PatrolHUDWidget` (app-extension, widgetkit-extension): sources `Widget/` + `Shared/`.
+  - `PatrolHUDTests` (bundle.unit-test, host PatrolHUD): sources `AppTests/`.
+  - One scheme, `PatrolHUD`, that also runs the PatrolCore test targets.
+- Bundle IDs: `$(BUNDLE_ID_PREFIX).patrolhud` and `.patrolhud.widget`. `APP_GROUP_ID = group.$(BUNDLE_ID_PREFIX).patrolhud`.
+  - Both entitlements files reference `$(APP_GROUP_ID)`.
+  - Both Info.plists carry `PatrolAppGroupID = $(APP_GROUP_ID)`, which `AppGroup.id` reads.
+- `Config/Features.xcconfig` (the flag):
+  ```
+  PATROL_CARPLAY = NO
+  CARPLAY_COND_YES = CARPLAY_DRIVING_TASK
+  CARPLAY_COND_NO =
+  PATROL_SWIFT_CONDITIONS = $(CARPLAY_COND_$(PATROL_CARPLAY))
+  APP_ENTITLEMENTS_YES = App/PatrolHUD-CarPlay.entitlements
+  APP_ENTITLEMENTS_NO = App/PatrolHUD.entitlements
+  PATROL_APP_ENTITLEMENTS = $(APP_ENTITLEMENTS_$(PATROL_CARPLAY))
+  ```
+  (WP0 change.) `project.yml` applies these at target level: every target gets `SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PATROL_SWIFT_CONDITIONS)`, and only the app target gets `CODE_SIGN_ENTITLEMENTS = $(PATROL_APP_ENTITLEMENTS)`. Why: XcodeGen's project-level DEBUG preset cannot shadow these values, and the widget and test targets never pick up the app entitlements.
+  Turn it on with `xcodebuild ... PATROL_CARPLAY=YES` or by editing the value. The CarPlay scene is declared dynamically in AppDelegate under `#if`, so Info.plist is identical in both modes.
+- Signing: `Signing.xcconfig` sets `CODE_SIGN_STYLE = Automatic`, `DEVELOPMENT_TEAM =` (empty) and `BUNDLE_ID_PREFIX = com.example`, then `#include? "Signing.local.xcconfig"`. CI overrides via command-line settings. No certificates, profiles or team secrets in the repo. `.gitignore` covers `*.xcodeproj` (generated), `Signing.local.xcconfig`, `*.p12`, `*.mobileprovision`, `build/` and `.build/`.
+
+## 7. CI and scripts (WP9)
+- `.github/workflows/ci.yml` (push/PR):
+  1. `core-linux`: ubuntu + `swift:6.2` container, `swift test --package-path PatrolCore`. This proves the package is portable.
+  2. `ios` on `macos-26` (latest Xcode via `xcode-select`):
+     - `brew install xcodegen` and `xcodegen generate`
+     - `swift test --package-path PatrolCore`
+     - `xcodebuild test -scheme PatrolHUD -destination "$(scripts/pick-simulator.sh)" CODE_SIGNING_ALLOWED=NO`
+     - a compile-only build with `PATROL_CARPLAY=YES CODE_SIGNING_ALLOWED=NO`
+     - upload `.xcresult` on failure
+- `.github/workflows/release.yml` (workflow_dispatch):
+  - `unsigned-ipa`: archive with `CODE_SIGNING_ALLOWED=NO`, zip `Payload/` -> `PatrolHUD-unsigned.ipa` artifact, for re-signing on Windows with Sideloadly/AltStore and a free or paid Apple ID.
+  - `signed-ipa`: runs only if the secrets exist. Secrets: `BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `APP_PROFILE_BASE64`, `WIDGET_PROFILE_BASE64`, `KEYCHAIN_PASSWORD`, `TEAM_ID`, `BUNDLE_ID_PREFIX`. It uses a temporary keychain, manual signing, and `ExportOptions.plist` generated at runtime (`method: release-testing` / `debugging`). The keychain and profiles are deleted in an `always()` step.
+- `scripts/pick-simulator.sh`: picks the newest available iPhone simulator. `scripts/test-core.ps1` and `scripts/test-core.sh`: run `swift test --package-path PatrolCore` if `swift` is on PATH, otherwise print where to get the toolchain.
+
+## 8. Tests (UI-free)
+- **PIDDecodingTests (WP1):** every formula (min/max/known), `nil` on short payloads, bitmap merge + chaining (e.g. `0100 -> BE 1F A8 13`), DTC letters P/C/B/U + 0000 skip, formula parser (precedence, errors, divide by zero).
+- **ELM327Tests (WP2):**
+  - Accumulator: byte-by-byte, two prompts in one chunk, `\0` noise, trailing `>` only.
+  - Parser cases: SEARCHING, BUS INIT OK and ERROR, NO DATA, UNABLE TO CONNECT, STOPPED, CAN ERROR, `?`, spaced and unspaced input, multi-ECU, CAN multi-frame mode 03, K-line mode 03 (no count byte, 3 DTCs/line), echo mismatch dropped.
+  - NegotiationMachine: auto OK; auto fails -> 3 OK; all fail; remembered OK; remembered fails -> full.
+  - Scheduler ratios and unsupported exclusion; rate meter; backoff growth/cap/reset; RawCommandPolicy allow/deny table; ClearDTCGuard; client timeout + late-response discard + STOPPED retry (using a scripted fake transport).
+- **VehicleStateTests (WP3):** staleness per class, formatter `--`, engine status, alert debounce, hysteresis, running-only gating, escalate, re-notify cooldown, trip auto start/end and 1 Hz downsample, CSV (header, empty cells, quoting), FileTripStore round-trip (temp dir), ChangeThrottle, RefreshGate (never faster than 10 s), RPMBand, PeakHold.
+- **OBDSimulatorTests + IntegrationTests (WP4):** see 3.4.
+- **AppTests (Xcode, simulator), each file owned by the matching WP:**
+  - `AppModelDemoTests` (WP6): demo reaches `.polling` with values; stopping makes values stale.
+  - `SerialCharacteristicSelectorTests` (WP6).
+  - `LiveActivityMappingTests` (WP7): snapshot -> ContentState, `--` when nil.
+  - `CarPlayBuilderTests` (WP8, `#if` flag).
+
+## 9. Build stages (run all tests after each stage; fix before moving on)
+1. `built` WP0 skeleton -> WP1, WP3 core, WP4, WP2 core (client/parser/session, auto protocol), WP5 dashboard + HUDKit, WP6 demo shell, WP9 ci.yml. **Exit:** the demo dashboard runs in the Simulator, and Linux + macOS CI is green.
+2. `built` WP2 fallback + K-line + raw console + DTC; WP6 BLE transport + picker + restoration; WP5 diagnostics, console, faults, custom PID editor.
+3. `built` WP3 alerts, trips, CSV; WP6 AlertNotifier + trip persistence; WP5 trips (Charts, CSV share), thresholds, layout editor.
+4. `built` WP7 Live Activity + widget + intents; WP6 SharedSnapshotWriter; WP9 release.yml.
+5. `built` WP8 CarPlay Phase B behind the flag; CI compile-only check with the flag on.
+
+## 10. Open items (to verify, not blockers)
+- Free Apple ID ("Personal Team") support for **App Groups** and for **sideloaded widget extensions** (Sideloadly/AltStore rewrite bundle IDs and may break the group ID). Fallback: the widget shows `--`. The Live Activity is unaffected because it gets data via ActivityKit, not the App Group. Owner: documenter + developer.
+- XcodeGen behaviour of the `$(CARPLAY_COND_$(PATROL_CARPLAY))` nested-variable pattern in an xcconfig, and dynamic CarPlay scene configuration with the SwiftUI lifecycle. Verify in the stage 5 CI compile and in the CarPlay Simulator (needs a Mac).
+- Background polling cadence while the phone is locked. Responses wake the app, but `Task.sleep`-based timeouts may stretch. Measure on a real device.
+- `OBDProtocol.defaultHeader` values: check them against the ELM327 datasheet.
+- WP0 was hand-reviewed only, because there was no Swift toolchain on the Windows host. On the first Mac or CI run, check:
+  - the XcodeGen scheme syntax for package test targets (`package: PatrolCore/<X>Tests`);
+  - `@escaping @Sendable` completions in `LastReadingsProvider` against the iOS 26 `TimelineProvider` SDK;
+  - whether `PatrolHUDTests` can import the PatrolCore modules through the host app (it may need the package products added as test dependencies);
+  - the isolation of the `UNUserNotificationCenterDelegate` conformance on `AppDelegate`.
+- Resolved 2026-12-20: peak hold follows DESIGN (5 s + decay, WP5 PeakTracker); widget footer uses absolute time (DESIGN).
+- CarPlay App Review risk: the read-only Faults tab could be read as a "maintenance feature" under the driving-task rules. If Apple objects, drop the Faults tab (builder change only).
+- DESIGN section 14 says alert-state changes refresh "immediately"; the code and this plan keep the strict 10 s gate with no bypass. DESIGN wording to be aligned by ui-ux-designer.
+- Untestable without hardware: real adapter discovery, K-line timing on the Patrol, which PIDs the real ECU supports, state restoration, Live Activity in a real CarPlay dashboard, and CarPlay Phase B (needs the entitlement plus a Mac/CarPlay Simulator).

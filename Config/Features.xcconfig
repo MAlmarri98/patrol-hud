@@ -1,0 +1,18 @@
+// Features.xcconfig (WP0): feature flags.
+//
+// CarPlay Phase B (driving-task entitlement). Off by default.
+// Turn on with `xcodebuild ... PATROL_CARPLAY=YES` or by editing the value below.
+PATROL_CARPLAY = NO
+
+// Derived values. project.yml applies them at target level:
+//   all targets: SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PATROL_SWIFT_CONDITIONS)
+//   app target:  CODE_SIGN_ENTITLEMENTS = $(PATROL_APP_ENTITLEMENTS)
+// (Applied at target level so XcodeGen's project-level DEBUG preset cannot shadow them,
+//  and so the widget/test targets never pick up the app entitlements.)
+CARPLAY_COND_YES = CARPLAY_DRIVING_TASK
+CARPLAY_COND_NO =
+PATROL_SWIFT_CONDITIONS = $(CARPLAY_COND_$(PATROL_CARPLAY))
+
+APP_ENTITLEMENTS_YES = App/PatrolHUD-CarPlay.entitlements
+APP_ENTITLEMENTS_NO = App/PatrolHUD.entitlements
+PATROL_APP_ENTITLEMENTS = $(APP_ENTITLEMENTS_$(PATROL_CARPLAY))

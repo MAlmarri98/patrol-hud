@@ -1,0 +1,22 @@
+// Base.xcconfig (WP0): project-level settings shared by every target.
+// Assigned to the project (Debug + Release) in project.yml.
+
+#include "Signing.xcconfig"
+#include "Features.xcconfig"
+
+SDKROOT = iphoneos
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+TARGETED_DEVICE_FAMILY = 1
+
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+// App Group shared by the app and the widget extension.
+// Referenced by both .entitlements files and by Info.plist key PatrolAppGroupID.
+APP_GROUP_ID = group.$(BUNDLE_ID_PREFIX).patrolhud
+
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES

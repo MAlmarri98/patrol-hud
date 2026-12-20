@@ -1,0 +1,172 @@
+# XcodeGen spec (WP0). Generate the project with:  xcodegen generate
+# The .xcodeproj is generated and gitignored. Do not hand-edit it.
+name: PatrolHUD
+
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  groupSortPosition: top
+
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+
+packages:
+  PatrolCore:
+    path: PatrolCore
+
+targets:
+  PatrolHUD:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "**/*.entitlements"
+          - Info.plist
+      - path: Shared
+    dependencies:
+      - package: PatrolCore
+        products: [PIDDecoding, ELM327, VehicleState, OBDSimulator]
+      - target: PatrolHUDWidget
+        embed: true
+    postCompileScripts:
+      # Makes the built Info.plist match PATROL_CARPLAY: declares the CarPlay scene role
+      # (delegate $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate) when YES, removes it when NO.
+      # Runs before code signing, so the signature covers the edited plist.
+      - name: Configure CarPlay scene (PATROL_CARPLAY)
+        basedOnDependencyAnalysis: false
+        shell: /bin/sh
+        script: |
+          set -e
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          PB=/usr/libexec/PlistBuddy
+          CFG=":UIApplicationSceneManifest:UISceneConfigurations"
+          ROLE="$CFG:CPTemplateApplicationSceneSessionRoleApplication"
+          "$PB" -c "Delete $ROLE" "$PLIST" 2>/dev/null || true
+          if [ "${PATROL_CARPLAY}" = "YES" ]; then
+            "$PB" -c "Add $CFG dict" "$PLIST" 2>/dev/null || true
+            "$PB" -c "Add $ROLE array" "$PLIST"
+            "$PB" -c "Add $ROLE:0 dict" "$PLIST"
+            "$PB" -c "Add $ROLE:0:UISceneConfigurationName string CarPlay" "$PLIST"
+            "$PB" -c "Add $ROLE:0:UISceneDelegateClassName string ${PRODUCT_MODULE_NAME}.CarPlaySceneDelegate" "$PLIST"
+          else
+            # Drop UISceneConfigurations too if our delete left it empty.
+            "$PB" -c "Print $CFG" "$PLIST" 2>/dev/null | grep -q "=" || "$PB" -c "Delete $CFG" "$PLIST" 2>/dev/null || true
+          fi
+    settings:
+      base:
+        PRODUCT_NAME: PatrolHUD
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).patrolhud
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Feature flag plumbing, values come from Config/Features.xcconfig
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(PATROL_SWIFT_CONDITIONS)
+        CODE_SIGN_ENTITLEMENTS: $(PATROL_APP_ENTITLEMENTS)
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Patrol HUD
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PatrolAppGroupID: $(APP_GROUP_ID)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSBluetoothAlwaysUsageDescription: Patrol HUD connects to your Bluetooth OBD-II (ELM327) adapter to read live engine data. It never writes to the car's computers.
+        UIBackgroundModes:
+          - bluetooth-central
+        NSSupportsLiveActivities: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        NSUserActivityTypes:
+          - StartPatrolSessionIntent
+          - StopPatrolSessionIntent
+
+  PatrolHUDWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes:
+          - "**/*.entitlements"
+          - Info.plist
+      - path: Shared
+    dependencies:
+      - package: PatrolCore
+        products: [PIDDecoding, ELM327, VehicleState]
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: PatrolHUDWidget
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).patrolhud.widget
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(PATROL_SWIFT_CONDITIONS)
+        CODE_SIGN_ENTITLEMENTS: Widget/PatrolHUDWidget.entitlements
+        SKIP_INSTALL: true
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Patrol HUD
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PatrolAppGroupID: $(APP_GROUP_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  PatrolHUDTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: PatrolHUD
+      - package: PatrolCore
+        products: [PIDDecoding, ELM327, VehicleState, OBDSimulator]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).patrolhud.tests
+        GENERATE_INFOPLIST_FILE: true
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(PATROL_SWIFT_CONDITIONS)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/PatrolHUD.app/PatrolHUD
+        BUNDLE_LOADER: $(TEST_HOST)
+
+schemes:
+  PatrolHUD:
+    build:
+      targets:
+        PatrolHUD: all
+        PatrolHUDTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: true
+      targets:
+        - PatrolHUDTests
+        - package: PatrolCore/PIDDecodingTests
+        - package: PatrolCore/ELM327Tests
+        - package: PatrolCore/VehicleStateTests
+        - package: PatrolCore/OBDSimulatorTests
+        - package: PatrolCore/IntegrationTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

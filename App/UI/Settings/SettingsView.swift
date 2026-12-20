@@ -1,0 +1,75 @@
+// SettingsView.swift (WP5). Settings root.
+import SwiftUI
+import PIDDecoding
+import VehicleState
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.hudPalette) private var palette
+    @AppStorage("hud.dim") private var dim: Double = 1.0
+    @AppStorage("hud.highContrast") private var highContrast = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Data source") {
+                    NavigationLink {
+                        DemoScenarioPicker()
+                    } label: {
+                        LabeledContent("Mode", value: sourceName)
+                    }
+                    NavigationLink("Bluetooth adapter") { AdapterPickerView() }
+                }
+                Section {
+                    NavigationLink("Thresholds") { ThresholdsView() }
+                    Stepper("Consecutive samples: \(model.settings.alerts.consecutiveSamples)",
+                            value: Binding(get: { model.settings.alerts.consecutiveSamples },
+                                           set: { var s = model.settings; s.alerts.consecutiveSamples = $0; model.settings = s }),
+                            in: 2...10)
+                } header: { Text("Alerts") } footer: {
+                    Text("Defaults are generic, not Nissan specifications. Adjust for your vehicle.")
+                }
+                Section("Display") {
+                    Picker("Night mode", selection: Binding(get: { model.settings.nightMode },
+                                                            set: { var s = model.settings; s.nightMode = $0; model.settings = s })) {
+                        Text("Auto").tag(NightMode.auto)
+                        Text("On").tag(NightMode.on)
+                        Text("Off").tag(NightMode.off)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Dimming: \(Int((1 - dim) * 100))%")
+                        Slider(value: $dim, in: 0.2...1.0)
+                            .accessibilityLabel("Brightness")
+                            .accessibilityValue("\(Int(dim * 100)) percent")
+                    }
+                    Toggle("High contrast", isOn: $highContrast)
+                    Toggle("Keep screen awake while driving", isOn: Binding(get: { model.settings.keepAwake },
+                                                                            set: { var s = model.settings; s.keepAwake = $0; model.settings = s }))
+                }
+                Section("Vehicle") {
+                    NavigationLink { EngineProfileView() } label: {
+                        LabeledContent("Engine profile", value: model.settings.engine.name)
+                    }
+                    NavigationLink("Gauge layout") { GaugeLayoutEditor() }
+                    NavigationLink("Custom PIDs") { CustomPIDListView() }
+                }
+                Section("About") {
+                    LabeledContent("App", value: "PATROL HUD")
+                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ReadingFormatter.placeholder)
+                    Text("Read-only OBD-II. Nothing is written to the car. No accounts, analytics or network use.")
+                        .font(.footnote).foregroundStyle(palette.textSecondary)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(palette.bg)
+            .navigationTitle("Settings")
+        }
+    }
+
+    private var sourceName: String {
+        switch model.settings.transport {
+        case .demo(let s): "Demo: \(DemoScenarioPicker.title(s))"
+        case .bluetooth: "Bluetooth"
+        }
+    }
+}
