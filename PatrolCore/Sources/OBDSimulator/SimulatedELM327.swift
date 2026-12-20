@@ -437,7 +437,7 @@ public actor SimulatedELM327: OBDTransport {
             if headersOn {
                 var padded = [UInt8(payload.count)] + payload
                 while padded.count < 8 { padded.append(0) }
-                return [header + " " + hex(padded)]
+                return [header + (spaces ? " " : "") + hex(padded)]
             }
             return [hex(payload)]
         }
@@ -447,7 +447,7 @@ public actor SimulatedELM327: OBDTransport {
         var lines: [String] = []
         var rest = Array(payload[6...])
         if headersOn {
-            lines.append(header + " " + hex([UInt8(0x10 | (total >> 8)), UInt8(total & 0xFF)] + first))
+            lines.append(header + (spaces ? " " : "") + hex([UInt8(0x10 | (total >> 8)), UInt8(total & 0xFF)] + first))
         } else {
             lines.append(SimHex.three(total))
             lines.append("0:" + (spaces ? " " : "") + hex(first))
@@ -458,7 +458,7 @@ public actor SimulatedELM327: OBDTransport {
             rest.removeFirst(chunk.count)
             while chunk.count < 7 { chunk.append(0) }
             if headersOn {
-                lines.append(header + " " + hex([UInt8(0x20 | (seq & 0x0F))] + chunk))
+                lines.append(header + (spaces ? " " : "") + hex([UInt8(0x20 | (seq & 0x0F))] + chunk))
             } else {
                 lines.append(SimHex.digit(seq) + ":" + (spaces ? " " : "") + hex(chunk))
             }

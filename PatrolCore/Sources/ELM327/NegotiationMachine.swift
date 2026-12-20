@@ -73,14 +73,16 @@ public struct NegotiationMachine: Sendable {
             return .failed(reason: "negotiation finished")
 
         case .initCommand(let index):
-            guard let response, response == .ok || index == 0 else {
+            // ATZ answers with the version string, not OK, and may time out while the chip reboots: tolerate it.
+            // Every other init command must answer OK.
+            if index == 0 {
+                if let response, case .error(_) = response {
+                    stage = .done
+                    return .failed(reason: "adapter did not answer ATZ")
+                }
+            } else if response != .ok {
                 stage = .done
                 return .failed(reason: "adapter did not answer \(Self.initCommands[index])")
-            }
-            // ATZ answers with the version string, not OK.
-            if index == 0, case .error(_) = response {
-                stage = .done
-                return .failed(reason: "adapter did not answer ATZ")
             }
             if index + 1 < Self.initCommands.count {
                 stage = .initCommand(index + 1)

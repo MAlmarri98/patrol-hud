@@ -67,6 +67,16 @@ final class SimRig: @unchecked Sendable {
         for c in ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0"] { try await request(c) }
     }
 
+    /// Sends a command without waiting for the reply, returning once the simulator has started its latency
+    /// sleep (otherwise a following `advance` can run before the sleep deadline is registered).
+    func sendAndAwaitSleep(_ cmd: String) async throws {
+        await wire.clear()
+        try await sim.send(Array((cmd + "\r").utf8))
+        for _ in 0..<2000 where time.pendingSleepers == 0 {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     func advance(_ s: Double) async {
         await time.advance(by: .milliseconds(Int(s * 1000)))
         try? await Task.sleep(for: .milliseconds(1))
@@ -223,8 +233,7 @@ final class SimRig: @unchecked Sendable {
     let r = SimRig(.idle, o)
     try await r.quietSetup()
     _ = try await r.lines("ATSP3")
-    await r.wire.clear()
-    try await r.sim.send(Array("0100\r".utf8))
+    try await r.sendAndAwaitSleep("0100")
     await r.advance(2.0)
     #expect(await r.wire.text.isEmpty)
     await r.advance(2.0)
@@ -234,6 +243,8 @@ final class SimRig: @unchecked Sendable {
 @Test func canDTCsUseMultiFrameAndClearEmptiesThem() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
+    _ = try await r.lines("ATS1")
+    _ = try await r.lines("0100")   // real ELM prints SEARCHING... on the first bus request; get it out of the way
     // 3 stored codes = 6 bytes + 43 + count -> 8 bytes -> multi-frame.
     let l = try await r.lines("03")
     #expect(l.first == "008")
@@ -249,6 +260,7 @@ final class SimRig: @unchecked Sendable {
     var o = SimOptions(); o.workingProtocol = .kwpFast; o.failAutoDetect = true
     let r = SimRig(.idle, o)
     try await r.quietSetup()
+    _ = try await r.lines("ATS1")
     _ = try await r.lines("ATSP5")
     _ = try await r.lines("0100")
     let l = try await r.lines("03")
@@ -260,6 +272,7 @@ final class SimRig: @unchecked Sendable {
 @Test func headersOnShowEcuAddress() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
+    #expect(try await r.lines("ATS1") == ["OK"])
     #expect(try await r.lines("ATH1") == ["OK"])
     let l = try await r.lines("0100")
     #expect(l.last?.hasPrefix("7E8 06 41 00") == true)
@@ -284,8 +297,7 @@ final class SimRig: @unchecked Sendable {
     var o = SimOptions(); o.responseLatency = .milliseconds(500)
     let r = SimRig(.idle, o)
     try await r.open()
-    await r.wire.clear()
-    try await r.sim.send(Array("ATI\r".utf8))
+    try await r.sendAndAwaitSleep("ATI")
     await r.advance(0.3)
     #expect(await r.wire.text.isEmpty)
     await r.advance(0.3)
