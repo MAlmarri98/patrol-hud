@@ -36,7 +36,7 @@ actor ProbeInbox {
     private var transport: BLETransport?
     private let inbox = ProbeInbox()
 
-    static let hardCapSeconds: Double = 900
+    static let hardCapSeconds: Double = 150
 
     var report: String {
         ProbeLogFormatter.format(entries: entries, startedAt: startedAt, totalSeconds: elapsed,
@@ -118,58 +118,48 @@ actor ProbeInbox {
     }
 
     private func script() async -> String {
-        for c in ProbeScript.initCommands {
-            progress = "Init \(c)"
-            let reply = await exchange(c, timeout: c == "ATZ" ? 5 : 2)
-            if c == "ATZ", reply == nil {
-                return "Adapter did not answer ATZ"
-            }
-            if shouldStop() { return stopReason() }
+        var iiaDirty = false
+        let result = await runBlocks(iiaDirty: &iiaDirty)
+        if iiaDirty {
+            note("Restoring ATIIA33")
+            _ = await exchange(ProbeScript.restoreIIA, timeout: 3)
         }
-        for p in ProbeScript.protocols {
-            progress = "Protocol \(p)"
-            _ = await exchange(ProbeScript.protocolCommand(p), timeout: 3)
-            for address in ProbeScript.addresses {
-                for form in ProbeScript.headerForms {
-                    if shouldStop() { return stopReason() }
-                    let prefix = "Protocol \(p), ECU \(address), header \(form)"
-                    progress = prefix
-                    _ = await exchange(ProbeScript.headerCommand(form: form, address: address), timeout: 3)
-                    if p == 5 {
-                        progress = prefix + ", ATFI"
-                        _ = await exchange(ProbeScript.fastInit, timeout: 6)
-                    }
-                    var anyReply = false
-                    var positive = false
-                    for (i, request) in ProbeScript.requests.enumerated() {
-                        if shouldStop() { return stopReason() }
-                        progress = prefix + ", \(request)"
-                        let raw = await exchange(request, timeout: i == 0 ? 6 : 3)
-                        if let raw {
-                            switch ProbeReply.classify(request: request, raw: raw) {
-                            case .positive:
-                                positive = true
-                                anyReply = true
-                                note("POSITIVE reply to \(request)")
-                            case .negative, .other:
-                                anyReply = true
-                            case .noReply:
-                                break
-                            }
-                        }
-                        if !anyReply, i >= 1 {
-                            note("No reply to first two requests, skipping this header form")
-                            break
+        return result
+    }
+
+    private func runBlocks(iiaDirty: inout Bool) async -> String {
+        let blocks = ProbeScript.blocks()
+        let total = ProbeScript.totalSteps
+        var step = 0
+        for block in blocks {
+            note("Block: \(block.title)")
+            var tracker = ProbeBlockTracker(stopOnNoData: block.stopOnNoData)
+            var skipping = false
+            for s in block.steps {
+                step += 1
+                if skipping, s.isRequest { continue }
+                if shouldStop() { return stopReason() }
+                progress = "Step \(step) of \(total): \(block.title), \(s.command)"
+                if s.command.hasPrefix("ATIIA") { iiaDirty = !s.command.hasSuffix("33") }
+                let raw = await exchange(s.command, timeout: s.timeout)
+                if s.command == "ATZ", raw == nil { return "Adapter did not answer ATZ" }
+                guard s.isRequest else { continue }
+                if let raw {
+                    let kind = ProbeReply.classify(request: s.command, raw: raw)
+                    if kind == .positive {
+                        note("POSITIVE reply to \(s.command)")
+                        if s.isConsultRequest {
+                            return "Positive reply to \(s.command) (\(block.title))"
                         }
                     }
-                    if positive {
-                        return "Positive reply from ECU \(address) on protocol \(p) with header \(form)"
-                    }
-                    if anyReply { break }
+                }
+                if tracker.record(raw: raw) {
+                    note("Skipping the rest of this block")
+                    skipping = true
                 }
             }
         }
-        return "Finished, no positive reply from any address"
+        return "Finished, no positive Consult reply"
     }
 
     private func shouldStop() -> Bool {

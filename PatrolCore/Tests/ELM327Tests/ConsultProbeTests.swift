@@ -5,7 +5,7 @@ import Foundation
 @Suite struct ConsultProbeTests {
     @Test func scriptCommandsAllPassSafetyFilter() {
         let all = ProbeScript.fullSequence()
-        #expect(all.count > 100)
+        #expect(all.count == ProbeScript.totalSteps)
         for c in all {
             let r = ProbeSafety.validate(c)
             #expect({ if case .success = r { true } else { false } }(), "rejected: \(c)")
@@ -13,20 +13,52 @@ import Foundation
     }
 
     @Test func scriptStructure() {
-        #expect(ProbeScript.protocols == [5, 4])
-        #expect(ProbeScript.addresses == ["10", "11", "12", "15", "01", "18", "1A", "28"])
-        #expect(ProbeScript.requests.count == 16)
-        #expect(ProbeScript.requests.first == "81")
-        #expect(ProbeScript.requests.last == "3E 01")
-        #expect(ProbeScript.initCommands == ["ATZ", "ATE0", "ATL0", "ATS1", "ATH1", "ATAL", "ATSTFF"])
-        let header = ProbeSafety.validate(ProbeScript.headerCommand(form: "81", address: "10"))
-        #expect(header == .success("ATSH8110F1"))
+        // init 8 + baseline 5 + default 12 + 4 targets x 2 forms x (1+6) + 3 IIA x (2+5) + restore 1
+        #expect(ProbeScript.totalSteps == 8 + 5 + 12 + 56 + 21 + 1)
+        let all = ProbeScript.fullSequence()
+        #expect(Array(all.prefix(8)) == ["ATZ", "ATE0", "ATL0", "ATS1", "ATH1", "ATAL", "ATSTFF", "ATSP3"])
+        #expect(Array(all[8..<13]) == ["0100", "ATDPN", "0900", "0902", "03"])
+        #expect(all.last == "ATIIA33")
+        #expect(!all.contains("ATSP5") && !all.contains("ATSP4") && !all.contains("ATFI"))
+        let header = ProbeSafety.validate(ProbeScript.headerCommand(form: "68", target: "10"))
+        #expect(header == .success("ATSH6810F1"))
+        let blocks = ProbeScript.blocks()
+        #expect(blocks[1].steps[0].timeout == 8)   // first request after ATSP3
+        #expect(blocks[2].steps[0].timeout == 3)
+        #expect(blocks.filter(\.stopOnNoData).count == 8)
+        #expect(blocks.contains { $0.title == "5-baud init address 12" && $0.steps[1].command == "ATPC" })
+        #expect(blocks[2].steps[0].isConsultRequest)
+        #expect(!blocks[1].steps[0].isConsultRequest)
+    }
+
+    @Test func blockTrackerRules() {
+        var t = ProbeBlockTracker(stopOnNoData: true)
+        let t1 = t.record(raw: "NO DATA")
+        let t2 = t.record(raw: nil)
+        #expect(!t1)
+        #expect(t2)
+        var u = ProbeBlockTracker(stopOnNoData: false)
+        let u1 = u.record(raw: "NO DATA")
+        let u2 = u.record(raw: "NO DATA")
+        let u3 = u.record(raw: "BUS INIT: ...ERROR")
+        let u4 = u.record(raw: "BUS INIT: ...ERROR")
+        #expect(!u1 && !u2 && !u3)
+        #expect(u4)
+        var v = ProbeBlockTracker(stopOnNoData: true)
+        let v1 = v.record(raw: "NO DATA")
+        let v2 = v.record(raw: "61 01 00")
+        let v3 = v.record(raw: "NO DATA")
+        #expect(!v1 && !v2 && !v3)
     }
 
     @Test func safetyRejectsWriteServices() {
         for hex in ["04", "14", "2E 01", "2F 01", "30 01", "31 01", "3B 01", "27 01", "11 01", "10 02", "10 03", "10"] {
             let r = ProbeSafety.validate(hex)
             #expect({ if case .failure = r { true } else { false } }(), "should reject \(hex)")
+        }
+        for hex in ["01 00", "03", "09 00", "09 02", "1A 80", "21 01", "22 12 01", "3E 01"] {
+            let r = ProbeSafety.validate(hex)
+            #expect({ if case .success = r { true } else { false } }(), "should allow \(hex)")
         }
         #expect(ProbeSafety.validate("2E01") == .failure(.forbiddenService(0x2E)))
         #expect(ProbeSafety.validate("1085") == .success("1085"))
@@ -37,14 +69,24 @@ import Foundation
     }
 
     @Test func safetyATAllowlist() {
-        for ok in ["ATZ", "atz", "ATE0", "ATL0", "ATS1", "ATH1", "ATAL", "ATST FF", "ATSP5", "ATSP4", "ATFI", "ATSH 81 10 F1", "ATDPN", "ATI"] {
+        for ok in ["ATZ", "atz", "ATE0", "ATL0", "ATS1", "ATH1", "ATAL", "ATST FF", "ATSTFF", "ATSP3", "ATSP5",
+                   "ATFI", "ATSH 68 10 F1", "ATSH C1 12 F1", "ATDPN", "ATI", "ATIIA 10", "ATIIA33", "ATPC"] {
             let r = ProbeSafety.validate(ok)
             #expect({ if case .success = r { true } else { false } }(), "should allow \(ok)")
         }
-        for bad in ["ATPP 0C SV 00", "ATBRD 23", "ATMA", "ATWM 1234", "ATRV", "ATIIA 10", "ATSH12", "ATSP", "ATWS", "ATD"] {
+        for bad in ["ATPP 0C SV 00", "ATBRD 23", "ATMA", "ATWM 1234", "ATRV", "ATIIA 1", "ATIIA 123", "ATIIAZZ",
+                    "ATSH12", "ATSP", "ATWS", "ATD", "ATPCX"] {
             let r = ProbeSafety.validate(bad)
             #expect({ if case .failure = r { true } else { false } }(), "should reject \(bad)")
         }
+    }
+
+    @Test func positiveDetectionObdServices() {
+        #expect(ProbeReply.classify(request: "0100", raw: "41 00 00 00 00 00") == .positive)
+        #expect(ProbeReply.classify(request: "0100", raw: "48 6B 33 41 00 00 00 00 00 AA") == .positive)
+        #expect(ProbeReply.classify(request: "03", raw: "48 6B 33 43 00 00 AA") == .positive)
+        #expect(ProbeReply.classify(request: "09 02", raw: "49 02 01 41 42") == .positive)
+        #expect(ProbeReply.classify(request: "21 01", raw: "48 6B 33 41 00 00") == .other)
     }
 
     @Test func positiveDetectionWithHeaders() {
