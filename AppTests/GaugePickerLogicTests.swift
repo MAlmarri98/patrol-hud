@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import PIDDecoding
+import ELM327
 import VehicleState
 @testable import PatrolHUD
 
@@ -114,5 +115,29 @@ struct GaugePickerLogicTests {
         let s = GaugePickerLogic.sections(supported: SupportedPIDs(), customPIDs: [], layout: l)
         #expect(s.onDashboard.isEmpty)
         #expect(!s.isFull)
+    }
+
+    @Test func consultPickerListsOnlyConsultValues() throws {
+        let keys = ConsultLayout.pickerKeys
+        let s = GaugePickerLogic.sections(supported: supported(all), customPIDs: [try custom("Mine")],
+                                          layout: small, consultKeys: keys)
+        let offered: [MetricKey] = s.available.map(\.key) + s.custom.map(\.key)
+        #expect(s.unsupported.isEmpty)
+        #expect(!offered.contains(.standard(.intakeTemp)))
+        #expect(!offered.contains(.standard(.throttle)))
+        #expect(!offered.contains(.standard(.timing)))
+        #expect(!offered.contains(.standard(.rpm)))
+        let expected: [MetricKey] = keys.filter { $0 != .standard(.coolant) && $0 != .standard(.voltage) }
+        #expect(offered == expected)
+    }
+
+    @Test func consultFlankOptionsAreConsultOnly() {
+        let keys = ConsultLayout.pickerKeys
+        let opts = GaugePickerLogic.flankOptions(consultKeys: keys, customPIDs: [], selection: .standard(.coolant))
+        #expect(opts == keys)
+        let stale = GaugePickerLogic.flankOptions(consultKeys: keys, customPIDs: [], selection: .standard(.load))
+        #expect(stale.last == .standard(.load))
+        let std = GaugePickerLogic.flankOptions(consultKeys: nil, customPIDs: [], selection: .standard(.load))
+        #expect(std == GaugePickerLogic.standardCandidates)
     }
 }

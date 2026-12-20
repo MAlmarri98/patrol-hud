@@ -63,8 +63,10 @@ enum MainSession: Sendable {
         get { storedSettings }
         set {
             let old = storedSettings
-            storedSettings = newValue
-            settingsDidChange(from: old, to: newValue)
+            // Mode switches swap the per-mode layouts; Consult layouts only keep values the car provides.
+            let adjusted = newValue.reconcilingLayout(from: old)
+            storedSettings = adjusted
+            settingsDidChange(from: old, to: adjusted)
         }
     }
 
@@ -120,15 +122,20 @@ enum MainSession: Sendable {
     init(settingsStore: SettingsStore, trips: any TripStore) {
         self.settingsStore = settingsStore
         self.trips = trips
-        let loaded = settingsStore.load()
+        let raw = settingsStore.load()
+        // Repair stale slots (e.g. OBD-only metrics or removed values in a Consult layout) and persist the fix.
+        let loaded = raw.reconcilingLayout(from: nil)
         self.storedSettings = loaded
         self.alertEngine = AlertEngine(settings: loaded.alerts)
+        if loaded != raw { try? settingsStore.save(loaded) }
     }
 
     /// Demo launch arguments: select the scenario in memory only (not persisted) and start the demo session.
     func applyLaunchOptions(_ options: LaunchOptions) {
         guard let scenario = options.demoScenario else { return }
-        storedSettings.transport = .demo(scenario)
+        var demo = storedSettings
+        demo.transport = .demo(scenario)
+        storedSettings = demo.reconcilingLayout(from: storedSettings)
         startSession()
         if options.openGaugePicker { isGaugePickerPresented = true }
     }

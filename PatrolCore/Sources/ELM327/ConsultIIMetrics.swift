@@ -70,6 +70,13 @@ public enum ConsultIIMetrics {
         extras.first { $0.id == id }
     }
 
+    /// True for any key built from a Consult id UUID, including ids no longer offered (e.g. the removed
+    /// "Injection B1" 0x1209 extra that older layouts may still hold).
+    public static func isConsultKey(_ key: MetricKey) -> Bool {
+        guard case .custom(let id) = key else { return false }
+        return id.uuidString.uppercased().hasPrefix("C0A50117-0000-4000-8000-00000000")
+    }
+
     /// Consult id -> dashboard key (standard metrics first, then extras).
     public static let keyByID: [UInt16: MetricKey] = {
         var map: [UInt16: MetricKey] = [

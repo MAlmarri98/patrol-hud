@@ -9,11 +9,14 @@ struct DashboardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var detail: DetailTarget?
     @State private var mutedUntil: Date?
     @State private var visible = false
     @State private var heroDidLongPress = false
+    /// 0 = hero gauge fully visible, 1 = hero scrolled away and the compact header is shown.
+    @State private var collapse: Double = 0
 
     var body: some View {
         let settings = model.settings
@@ -24,6 +27,9 @@ struct DashboardView: View {
             let landscape = geo.size.width > geo.size.height
             let margin = landscape ? HUDTheme.marginLandscape : HUDTheme.marginPortrait
             let contentWidth = max(geo.size.width - margin * 2, 1)
+            let wideLandscape = landscape && geo.size.width >= 640
+            let heroSize = wideLandscape ? landscapeHero(geo.size) : portraitHero(geo.size, contentWidth: contentWidth)
+            let collapseDistance = max(Double(heroSize) * 0.6, 120)
             ZStack {
                 palette.bg.ignoresSafeArea()
                     .contentShape(Rectangle())
@@ -37,7 +43,7 @@ struct DashboardView: View {
                     .padding(.horizontal, margin)
                     ScrollView(.vertical) {
                         Group {
-                            if landscape && geo.size.width >= 640 {
+                            if wideLandscape {
                                 landscapeBody(layout: layout, size: geo.size, contentWidth: contentWidth)
                             } else {
                                 portraitBody(layout: layout, size: geo.size, contentWidth: contentWidth)
@@ -50,6 +56,17 @@ struct DashboardView: View {
                     .scrollIndicators(.hidden)
                     // System TabView provides the bottom safe area for its bar; add a small gap after the last row.
                     .contentMargins(.bottom, 16, for: .scrollContent)
+                    .onScrollGeometryChange(for: Double.self) { g in
+                        // Quantised to 1/200 so the state only changes when the visual result would.
+                        let raw = Double(g.contentOffset.y + g.contentInsets.top) / collapseDistance
+                        return (min(max(raw, 0), 1) * 200).rounded() / 200
+                    } action: { _, newValue in
+                        collapse = newValue
+                    }
+                    .overlay(alignment: .top) {
+                        CompactHeroHeader(progress: collapse, onSelect: select)
+                            .padding(.horizontal, margin)
+                    }
                     .accessibilityLabel("Dashboard gauges")
                 }
                 .padding(.top, 8)
@@ -73,26 +90,27 @@ struct DashboardView: View {
 
     private func portraitBody(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat) -> some View {
         let regular = size.width >= 400
-        // Hero: min(width - 32, height * 0.46), clamped 260...420, never wider than the content.
-        let hero = min(max(min(size.width - 32, size.height * 0.46), 260), 420, contentWidth)
+        let hero = portraitHero(size, contentWidth: contentWidth)
         return VStack(spacing: HUDTheme.gap) {
-            RPMArcGauge(maxSpeedFont: 88, onSelect: heroSelect)
+            collapsingHero(RPMArcGauge(maxSpeedFont: 88, onSelect: heroSelect)
                 .frame(width: hero, height: hero)
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() })
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
             HStack(spacing: HUDTheme.gap) {
                 SideGauge(key: layout.left, style: .card, sweepDelay: 0.15, regular: regular,
                           onSelect: select, onLongPress: openPicker)
                 SideGauge(key: layout.right, style: .card, sweepDelay: 0.15, regular: regular,
                           onSelect: select, onLongPress: openPicker)
             }
+            .modifier(HUDParallax(reduceMotion: reduceMotion))
             SecondaryStrip(keys: Array(layout.strip.prefix(6)), columns: 3, regular: regular,
                            onSelect: select, onLongPress: openPicker)
+                .modifier(HUDParallax(reduceMotion: reduceMotion))
         }
         .frame(maxWidth: .infinity)
     }
 
     private func landscapeBody(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat) -> some View {
-        let hero = max(size.height * 0.80, 220)
+        let hero = landscapeHero(size)
         let wide = size.width >= 800
         let flankWidth = max(contentWidth * 0.22, 150)
         let strip = Array(layout.strip.prefix(6))
@@ -101,10 +119,10 @@ struct DashboardView: View {
                 SideGauge(key: layout.left, style: .card, sweepDelay: 0.15,
                           onSelect: select, onLongPress: openPicker)
                     .frame(width: flankWidth)
-                RPMArcGauge(maxSpeedFont: 104, onSelect: heroSelect)
+                collapsingHero(RPMArcGauge(maxSpeedFont: 104, onSelect: heroSelect)
                     .frame(width: hero, height: hero)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
                     .frame(maxWidth: .infinity)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() })
                 VStack(spacing: HUDTheme.gap) {
                     SideGauge(key: layout.right, style: .card, sweepDelay: 0.15,
                               onSelect: select, onLongPress: openPicker)
@@ -116,8 +134,34 @@ struct DashboardView: View {
             }
             if !wide {
                 SecondaryStrip(keys: strip, columns: 3, onSelect: select, onLongPress: openPicker)
+                    .modifier(HUDParallax(reduceMotion: reduceMotion))
             }
         }
+    }
+
+    /// Hero: min(width - 32, height * 0.46), clamped 260...420, never wider than the content.
+    private func portraitHero(_ size: CGSize, contentWidth: CGFloat) -> CGFloat {
+        let base = min(size.width - 32, size.height * 0.46)
+        return min(max(base, 260), 420, contentWidth)
+    }
+
+    private func landscapeHero(_ size: CGSize) -> CGFloat {
+        max(size.height * 0.80, 220)
+    }
+
+    /// Scroll-linked collapse of the hero gauge: slower drift (parallax), shrink, fade and blur.
+    /// The compact header takes over the readout, so the clipped hero digits are never the only speed shown.
+    private func collapsingHero<V: View>(_ content: V) -> some View {
+        let p = collapse
+        let scale: CGFloat = reduceMotion ? 1 : CGFloat(1 - 0.14 * p)
+        let drift: CGFloat = reduceMotion ? 0 : CGFloat(20 * p)
+        let blur: CGFloat = reduceMotion ? 0 : CGFloat(6 * p)
+        let fade: Double = 1 - 0.9 * p
+        return content
+            .scaleEffect(scale, anchor: .center)
+            .offset(y: drift)
+            .blur(radius: blur)
+            .opacity(fade)
     }
 
     // MARK: Chrome
@@ -202,5 +246,21 @@ struct DashboardView: View {
         let polling = isActive && (isDemo || { if case .polling = model.sessionState { return true } else { return false } }())
         UIApplication.shared.isIdleTimerDisabled =
             visible && scenePhase == .active && model.settings.keepAwake && polling
+    }
+}
+
+/// Subtle HUD parallax for card rows: cards entering or leaving the scroll edges drift, shrink slightly and dim.
+/// Reduce Motion keeps only the fade.
+private struct HUDParallax: ViewModifier {
+    var reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let motion: Double = reduceMotion ? 0 : 1
+        return content.scrollTransition(.interactive, axis: .vertical) { effect, phase in
+            effect
+                .offset(y: CGFloat(phase.value * -14 * motion))
+                .scaleEffect(CGFloat(1 - abs(phase.value) * 0.04 * motion))
+                .opacity(1 - abs(phase.value) * 0.4)
+        }
     }
 }

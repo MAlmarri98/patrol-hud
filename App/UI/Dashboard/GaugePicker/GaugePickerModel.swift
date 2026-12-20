@@ -46,9 +46,13 @@ enum GaugePickerLogic {
         }
     }
 
-    /// `extraKeys` are fixed extra metrics (Consult II mode), listed in the custom section before custom PIDs.
+    /// `consultKeys` (Consult II mode): the only values offered, in order (standard ones in Available, extras in the
+    /// custom section). Nothing else is listed (no OBD-only metrics, no unsupported section, no custom PIDs).
     static func sections(supported: SupportedPIDs, customPIDs: [CustomPID], layout: GaugeLayout,
-                         extraKeys: [MetricKey] = []) -> GaugePickerSections {
+                         consultKeys: [MetricKey]? = nil) -> GaugePickerSections {
+        if let consultKeys {
+            return consultSections(keys: consultKeys, layout: layout)
+        }
         let known = !supported.isEmpty
         let isFull = layout.strip.count >= maxStrip
         let used = Set([layout.left, layout.right] + layout.strip)
@@ -69,13 +73,48 @@ enum GaugePickerLogic {
                 unsupported.append(row(key, toggle: false))
             }
         }
-        let custom = (extraKeys + customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) })
+        let custom = (customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) })
             .filter { !used.contains($0) }
             .map { row($0, toggle: !isFull) }
 
         return GaugePickerSections(flanks: flanks, onDashboard: onDashboard, available: available,
                                    custom: custom, unsupported: unsupported,
                                    capabilitiesKnown: known, isFull: isFull)
+    }
+
+    private static func consultSections(keys: [MetricKey], layout: GaugeLayout) -> GaugePickerSections {
+        let isFull = layout.strip.count >= maxStrip
+        let used = Set([layout.left, layout.right] + layout.strip)
+        let offered = keys.filter { $0 != .standard(.rpm) && $0 != .standard(.speed) && !used.contains($0) }
+        func row(_ key: MetricKey, toggle: Bool) -> GaugePickerRow {
+            GaugePickerRow(key: key, isSupported: true, isToggleEnabled: toggle)
+        }
+        var available: [GaugePickerRow] = []
+        var custom: [GaugePickerRow] = []
+        for key in offered {
+            if case .standard = key {
+                available.append(row(key, toggle: !isFull))
+            } else {
+                custom.append(row(key, toggle: !isFull))
+            }
+        }
+        return GaugePickerSections(flanks: [row(layout.left, toggle: false), row(layout.right, toggle: false)],
+                                   onDashboard: layout.strip.map { row($0, toggle: true) },
+                                   available: available, custom: custom, unsupported: [],
+                                   capabilitiesKnown: true, isFull: isFull)
+    }
+
+    /// Flank picker choices. Consult mode: only `consultKeys` (hero metrics excluded). Standard mode: every standard
+    /// candidate plus enabled custom PIDs. The current selection is always included (SwiftUI Picker needs its tag).
+    static func flankOptions(consultKeys: [MetricKey]?, customPIDs: [CustomPID], selection: MetricKey) -> [MetricKey] {
+        var out: [MetricKey]
+        if let consultKeys {
+            out = consultKeys.filter { $0 != .standard(.rpm) && $0 != .standard(.speed) }
+        } else {
+            out = standardCandidates + customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
+        }
+        if !out.contains(selection) { out.append(selection) }
+        return out
     }
 
     // MARK: Layout edits (each returns the new layout; unchanged when the edit is not allowed)

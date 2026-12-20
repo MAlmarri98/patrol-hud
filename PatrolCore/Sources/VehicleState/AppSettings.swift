@@ -65,10 +65,13 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var nightMode: NightMode
     /// Older settings files have no value: decoded as `.standardOBD2`.
     public var vehicleProtocol: VehicleProtocol
+    /// The layout of the mode not currently active (OBD-II vs Consult II); swapped with `layout` on a mode
+    /// switch by `reconcilingLayout(from:)`. nil = not set yet (older files).
+    public var otherModeLayout: GaugeLayout?
 
     public init(session: SessionSettings, alerts: AlertSettings, layout: GaugeLayout, engine: EngineProfile,
                 transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode,
-                vehicleProtocol: VehicleProtocol = .standardOBD2) {
+                vehicleProtocol: VehicleProtocol = .standardOBD2, otherModeLayout: GaugeLayout? = nil) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -78,10 +81,11 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.keepAwake = keepAwake
         self.nightMode = nightMode
         self.vehicleProtocol = vehicleProtocol
+        self.otherModeLayout = otherModeLayout
     }
 
     private enum CodingKeys: String, CodingKey {
-        case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol
+        case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol, otherModeLayout
     }
 
     public init(from decoder: any Decoder) throws {
@@ -95,6 +99,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         keepAwake = try c.decode(Bool.self, forKey: .keepAwake)
         nightMode = try c.decode(NightMode.self, forKey: .nightMode)
         vehicleProtocol = try c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol) ?? .standardOBD2
+        otherModeLayout = try c.decodeIfPresent(GaugeLayout.self, forKey: .otherModeLayout)
     }
 
     /// The single gate for the main (dashboard) session. Demo always runs (no adapter involved).

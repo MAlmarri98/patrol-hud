@@ -13,13 +13,14 @@ struct GaugeLayoutEditor: View {
 
     var body: some View {
         let settings = model.settings
-        // Consult II mode offers every Consult value with a numeric conversion (no custom PIDs); unconfirmed
-        // ones say "(unconfirmed)" in their name. The session polls whatever the layout uses.
+        // Consult II mode offers ONLY the values this car provides (ConsultLayout.pickerKeys); unconfirmed ones
+        // say "(unconfirmed)" in their name. OBD-only metrics are not listed. The session polls what the layout uses.
         let consult = settings.usesConsultSession
+        let consultKeys: [MetricKey]? = consult ? ConsultLayout.pickerKeys : nil
         let sections = GaugePickerLogic.sections(supported: consult ? ConsultIIMetrics.supported : model.diagnostics.supported,
                                                  customPIDs: consult ? [] : settings.session.customPIDs,
                                                  layout: settings.layout,
-                                                 extraKeys: consult ? ConsultIIMetrics.extras.map(\.key) : [])
+                                                 consultKeys: consultKeys)
         List {
             Section("Flank cards") {
                 flankPicker("Left card", selection: settings.layout.left) { apply(GaugePickerLogic.settingLeft($0, in: model.settings.layout)) }
@@ -72,7 +73,7 @@ struct GaugeLayoutEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .confirmationDialog("Reset the gauge layout?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset layout", role: .destructive) { apply(.default) }
+            Button("Reset layout", role: .destructive) { apply(model.settings.usesConsultSession ? ConsultLayout.default : GaugeLayout.default) }
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -108,11 +109,11 @@ struct GaugeLayoutEditor: View {
     private func flankPicker(_ title: String, selection: MetricKey, set: @escaping (MetricKey) -> Void) -> some View {
         let consult = model.settings.usesConsultSession
         let supported = consult ? ConsultIIMetrics.supported : model.diagnostics.supported
-        let custom: [MetricKey] = consult
-            ? ConsultIIMetrics.extras.map(\.key)
-            : model.settings.session.customPIDs.filter(\.enabled).map { MetricKey.custom($0.id) }
+        let options: [MetricKey] = GaugePickerLogic.flankOptions(consultKeys: consult ? ConsultLayout.pickerKeys : nil,
+                                                                 customPIDs: model.settings.session.customPIDs,
+                                                                 selection: selection)
         return Picker(title, selection: Binding(get: { selection }, set: set)) {
-            ForEach(GaugePickerLogic.standardCandidates + custom, id: \.self) { key in
+            ForEach(options, id: \.self) { key in
                 let info = MetricInfo.info(for: key, settings: model.settings)
                 let ok = GaugePickerLogic.isSupported(key, supported: supported)
                 Text(ok || key == selection ? info.name : "\(info.name) (not supported)").tag(key)
