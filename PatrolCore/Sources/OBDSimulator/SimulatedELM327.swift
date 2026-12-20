@@ -397,9 +397,11 @@ public actor SimulatedELM327: OBDTransport {
     }
 
     private func dtcPayloads(responseMode: UInt8, codes: [String], proto: OBDProtocol) -> [[UInt8]] {
-        let pairs = codes.compactMap { SimDTCCodec.encode($0) }.flatMap { [$0.0, $0.1] }
+        let encoded = codes.compactMap { SimDTCCodec.encode($0) }
+        let pairs: [UInt8] = encoded.flatMap { (pair: (UInt8, UInt8)) -> [UInt8] in [pair.0, pair.1] }
         if proto.isCAN {
-            return [[responseMode, UInt8(pairs.count / 2)] + pairs]   // count byte; multi-frame if > 5 bytes of codes
+            let head: [UInt8] = [responseMode, UInt8(pairs.count / 2)]
+            return [head + pairs]   // count byte; multi-frame if > 5 bytes of codes
         }
         // K-line / J1850: no count byte, three DTCs (6 bytes) per line, padded with 00.
         if pairs.isEmpty { return [[responseMode] + [UInt8](repeating: 0, count: 6)] }

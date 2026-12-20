@@ -78,7 +78,7 @@ public struct NegotiationMachine: Sendable {
                 return .failed(reason: "adapter did not answer \(Self.initCommands[index])")
             }
             // ATZ answers with the version string, not OK.
-            if index == 0, case .some(.error) = response {
+            if index == 0, case .error(_) = response {
                 stage = .done
                 return .failed(reason: "adapter did not answer ATZ")
             }

@@ -44,9 +44,11 @@ enum SimModel {
             p.load = 35
             p.maf = 4.0
         case .driving:
-            let cyc = 0.5 - 0.5 * cos(2 * Double.pi * t / 60)   // 0 ... 1 ... 0 every 60 s
+            let phase: Double = 2.0 * Double.pi * t / 60.0
+            let cyc: Double = 0.5 - 0.5 * cos(phase)   // 0 ... 1 ... 0 every 60 s
             p.speed = 110 * cyc
-            p.rpm = 800 + 28 * p.speed + 40 * sin(t * 3)
+            let wobble: Double = 40.0 * sin(t * 3.0)
+            p.rpm = 800.0 + 28.0 * p.speed + wobble
             p.throttle = 10 + 35 * cyc
             p.load = 20 + 50 * cyc
             p.maf = 2 + 35 * cyc
