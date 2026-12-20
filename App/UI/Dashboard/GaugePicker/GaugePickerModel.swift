@@ -1,5 +1,6 @@
 // GaugePickerModel.swift. Pure filtering and layout edits for the gauge picker (DESIGN 17.5). No SwiftUI.
 import Foundation
+import SwiftUI
 import PIDDecoding
 import VehicleState
 

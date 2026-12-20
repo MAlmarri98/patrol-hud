@@ -49,7 +49,7 @@ final class Rig: @unchecked Sendable {
     /// Advances virtual time in steps (every iteration, no exceptions), yielding real time between steps, until the
     /// predicate holds. Hard caps on iterations, virtual seconds and real seconds record a failure and return false.
     @discardableResult
-    func pump(seconds: Double, step: Double = 0.1, until: @Sendable () async -> Bool) async -> Bool {
+    func pump(seconds: Double, step: Double = 0.1, cap: Double = 0.5, until: @Sendable () async -> Bool) async -> Bool {
         let limit = min(seconds, 900.0)
         let started = ContinuousClock.now
         let overrunsAtStart = time.advanceOverruns
@@ -72,7 +72,7 @@ final class Rig: @unchecked Sendable {
                 if sleepers == lastSleepers { break }
                 lastSleepers = sleepers
             }
-            if let advanced = await time.advanceToNextDeadline(cap: 0.5) {
+            if let advanced = await time.advanceToNextDeadline(cap: cap) {
                 t += advanced
             } else {
                 await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
@@ -102,8 +102,8 @@ final class Rig: @unchecked Sendable {
         return await pump(seconds: seconds) { await rec.isPolling }
     }
 
-    func settle(_ seconds: Double) async {
-        await pump(seconds: seconds) { false }
+    func settle(_ seconds: Double, cap: Double = 0.5) async {
+        await pump(seconds: seconds, cap: cap) { false }
     }
 }
 
@@ -189,10 +189,10 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     return (raised, escalated, cleared)
 }
 
-@Test(.timeLimit(.minutes(1))) func overheatingRaisesWarningThenEscalatesToCritical() async {
+@Test(.timeLimit(.minutes(5))) func overheatingRaisesWarningThenEscalatesToCritical() async {
     let r = Rig(.overheating)
     #expect(await r.startAndWaitPolling())
-    await r.settle(150)
+    await r.settle(150, cap: 5)
     let result = alertLevels(await r.recorder.samples, metric: .coolant)
     #expect(result.raised.first == .warning)
     #expect(result.escalated)

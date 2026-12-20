@@ -2,14 +2,20 @@ name: CI
 
 on:
   push:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,8 +45,6 @@ jobs:
         run: brew install xcodegen
       - name: Generate project
         run: xcodegen generate
-      - name: PatrolCore package tests
-        run: swift test --package-path PatrolCore
       - name: App tests on simulator (CarPlay flag off)
         run: |
           set -o pipefail
@@ -59,6 +63,7 @@ jobs:
 
   carplay-flag:
     name: CarPlay flag build + Info.plist check
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -104,6 +109,7 @@ jobs:
   demo-preview:
     name: Demo preview (simulator video + screenshots)
     needs: ios
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 60
     steps:

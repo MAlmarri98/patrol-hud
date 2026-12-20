@@ -20,8 +20,9 @@ struct GaugePickerLogicTests {
     }
 
     private func custom(_ name: String, enabled: Bool = true) throws -> CustomPID {
-        try CustomPID(name: name, unit: "x", command: "2101", dataOffset: 0,
-                  formula: try FormulaExpression(parsing: "A"), range: 0...100, enabled: enabled)
+        let formula = try FormulaExpression(parsing: "A")
+        return CustomPID(name: name, unit: "x", command: "2101", dataOffset: 0,
+                         formula: formula, range: 0...100, enabled: enabled)
     }
 
     private let small = GaugeLayout(left: .standard(.coolant), right: .standard(.voltage), strip: [.standard(.load)])
@@ -67,7 +68,8 @@ struct GaugePickerLogicTests {
         let full = GaugeLayout(left: .standard(.coolant), right: .standard(.voltage),
                                strip: [.standard(.load), .standard(.throttle), .standard(.intakeTemp),
                                        .standard(.maf), .standard(.timing), .standard(.stft1)])
-        let s = GaugePickerLogic.sections(supported: supported(all), customPIDs: [try custom("c")], layout: full)
+        let c = try custom("c")
+        let s = GaugePickerLogic.sections(supported: supported(all), customPIDs: [c], layout: full)
         #expect(s.isFull)
         #expect(keys(s.available) == [.standard(.ltft1)])
         #expect(s.available.allSatisfy { !$0.isToggleEnabled })
