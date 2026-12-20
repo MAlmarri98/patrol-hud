@@ -109,6 +109,14 @@ public final class ManualTimeSource: TimeSource, @unchecked Sendable {
     private var sleepers: [UUID: Sleeper] = [:]
     private var cancelledBeforeRegistration: Set<UUID> = []
     private var counter: UInt64 = 0
+    private var overruns = 0
+
+    /// Safety valve: the most sleepers one `advance` call will resume. A task that keeps re-registering a sleep
+    /// inside the window (or a sleep too short to move the clock) would otherwise spin `advance` forever.
+    public static let maxResumesPerAdvance = 20_000
+
+    /// Number of `advance` calls that hit `maxResumesPerAdvance`. Test helpers record a failure when this grows.
+    public var advanceOverruns: Int { locked { overruns } }
 
     public init(start: Date = Date(timeIntervalSince1970: 1_800_000_000)) {
         self.current = start
@@ -150,7 +158,13 @@ public final class ManualTimeSource: TimeSource, @unchecked Sendable {
     /// Moves the clock forward by `duration`, resuming due sleepers one at a time in deadline order.
     public func advance(by duration: Duration) async {
         let target: Date = locked { current.adding(duration) }
+        var resumed = 0
         while true {
+            if resumed >= Self.maxResumesPerAdvance {
+                locked { overruns += 1 }
+                break
+            }
+            resumed += 1
             let next: CheckedContinuation<Void, any Error>? = locked {
                 let due = sleepers
                     .filter { $0.value.deadline <= target }

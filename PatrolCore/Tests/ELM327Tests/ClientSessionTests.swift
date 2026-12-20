@@ -3,7 +3,7 @@ import Foundation
 import PIDDecoding
 @testable import ELM327
 
-@Suite("ELM327Client")
+@Suite("ELM327Client", .timeLimit(.minutes(1)))
 struct ELM327ClientTests {
     private struct Rig {
         let transport: MockTransport
@@ -139,7 +139,7 @@ struct ELM327ClientTests {
     }
 }
 
-@Suite("OBDSession")
+@Suite("OBDSession", .timeLimit(.minutes(1)))
 struct OBDSessionTests {
     private static func responder(_ cmd: String) -> [[UInt8]]? {
         let r = MockTransport.reply

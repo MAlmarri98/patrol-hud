@@ -71,6 +71,13 @@ import OBDSimulator
         self.alertEngine = AlertEngine(settings: loaded.alerts)
     }
 
+    /// Demo launch arguments: select the scenario in memory only (not persisted) and start the demo session.
+    func applyLaunchOptions(_ options: LaunchOptions) {
+        guard let scenario = options.demoScenario else { return }
+        storedSettings.transport = .demo(scenario)
+        startSession()
+    }
+
     // MARK: Session lifecycle
 
     func startSession() {
@@ -111,7 +118,7 @@ import OBDSimulator
             addSink(LiveActivityController.shared)
             notifier.configure(cooldown: storedSettings.alerts.renotifyAfter)
             LiveActivityController.shared.start()
-            if !requestedAuthorization {
+            if !requestedAuthorization, !LaunchOptions.current.isDemoLaunch {
                 requestedAuthorization = true
                 Task { await notifier.requestAuthorization() }
             }

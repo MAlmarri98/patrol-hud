@@ -15,6 +15,7 @@ jobs:
   core-linux:
     name: PatrolCore tests (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container: swift:6.2
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +24,7 @@ jobs:
   ios:
     name: App + package tests (macOS, iOS 26 simulator)
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -65,3 +66,76 @@ jobs:
           name: xcresult
           path: build/*.xcresult
           if-no-files-found: ignore
+
+  demo-preview:
+    name: Demo preview (simulator video + screenshots)
+    needs: ios
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build for iOS simulator (CarPlay flag off, unsigned)
+        run: |
+          set -o pipefail
+          DEST="$(scripts/pick-simulator.sh)"
+          echo "Destination: $DEST"
+          echo "${DEST##*id=}" > build-udid.txt
+          xcodebuild build -project PatrolHUD.xcodeproj -scheme PatrolHUD \
+            -destination "$DEST" -derivedDataPath build/DerivedDemo \
+            PATROL_CARPLAY=NO CODE_SIGNING_ALLOWED=NO
+      - name: Boot simulator, record video, capture screenshots
+        run: |
+          set -eu
+          UDID="$(cat build-udid.txt)"
+          APP="$(find build/DerivedDemo/Build/Products -maxdepth 2 -name PatrolHUD.app -path '*iphonesimulator*' | head -n 1)"
+          echo "App: $APP"
+          BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          echo "Bundle id: $BID"
+          mkdir -p demo-out
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BID" -demoScenario driving -skipOnboarding
+          sleep 5
+          xcrun simctl io "$UDID" screenshot demo-out/driving.png
+          # Record ~40 s portrait video. Rotating to landscape is skipped: Simulator
+          # rotation via osascript/UI scripting is unreliable on headless runners.
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force demo-out/driving.mov &
+          REC=$!
+          sleep 40
+          kill -INT "$REC"
+          wait "$REC" || true
+          # Other scenarios: terminate first, relaunch, wait, screenshot.
+          for SC in overheating lowVoltage; do
+            xcrun simctl terminate "$UDID" "$BID" || true
+            xcrun simctl launch "$UDID" "$BID" -demoScenario "$SC" -skipOnboarding
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "demo-out/$SC.png"
+          done
+          ls -la demo-out
+      - name: Zip simulator app
+        run: |
+          APP="$(find build/DerivedDemo/Build/Products -maxdepth 2 -name PatrolHUD.app -path '*iphonesimulator*' | head -n 1)"
+          ditto -c -k --keepParent "$APP" PatrolHUD-simulator.zip
+      - name: Upload demo preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-preview
+          path: demo-out/
+          if-no-files-found: ignore
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-app
+          path: PatrolHUD-simulator.zip

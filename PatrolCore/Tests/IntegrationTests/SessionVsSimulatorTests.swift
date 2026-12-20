@@ -20,6 +20,15 @@ actor EventRecorder {
     var isPolling: Bool { states.last == .polling }
 }
 
+final class DoneFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value = false
+    var value: Bool {
+        get { lock.withLock { _value } }
+        set { lock.withLock { _value = newValue } }
+    }
+}
+
 final class Rig: @unchecked Sendable {
     let time = ManualTimeSource()
     let sim: SimulatedELM327
@@ -37,18 +46,43 @@ final class Rig: @unchecked Sendable {
 
     deinit { collector?.cancel() }
 
-    /// Advances virtual time in steps, yielding real time between steps, until the predicate holds.
+    /// Advances virtual time in steps (every iteration, no exceptions), yielding real time between steps, until the
+    /// predicate holds. Hard caps on iterations, virtual seconds and real seconds record a failure and return false.
     @discardableResult
     func pump(seconds: Double, step: Double = 0.1, until: @Sendable () async -> Bool) async -> Bool {
+        let limit = min(seconds, 900.0)
+        let started = ContinuousClock.now
+        let overrunsAtStart = time.advanceOverruns
         var t = 0.0
-        while t < seconds {
+        var iterations = 0
+        while t < limit {
             if await until() { return true }
-            await time.advance(by: .milliseconds(Int(step * 1000)))
+            iterations += 1
+            if iterations > 20_000 || ContinuousClock.now - started > .seconds(40)
+                || time.advanceOverruns != overrunsAtStart {
+                Issue.record("Rig.pump gave up after \(iterations) iterations, \(t) virtual s (cap hit or clock spinning)")
+                return false
+            }
+            await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
             for _ in 0..<5 { await Task.yield() }
             try? await Task.sleep(for: .milliseconds(2))
             t += step
         }
         return await until()
+    }
+
+    /// Pumps virtual time until `task` finishes, then returns its result. Returns nil (and records a failure) if it
+    /// does not finish in `seconds`, instead of awaiting it forever.
+    func result<T: Sendable, E: Error>(of task: Task<T, E>, seconds: Double = 60) async -> Result<T, E>? {
+        let box = DoneFlag()
+        let watcher = Task { _ = await task.result; box.value = true }
+        defer { watcher.cancel() }
+        guard await pump(seconds: seconds, until: { box.value }) else {
+            Issue.record("task did not finish within \(seconds) virtual s")
+            task.cancel()
+            return nil
+        }
+        return await task.result
     }
 
     func startAndWaitPolling(seconds: Double = 60) async -> Bool {
@@ -69,7 +103,7 @@ private func kLineOptions(_ p: OBDProtocol) -> SimOptions {
     return o
 }
 
-@Test func idleReachesPollingWithRealisticRPM() async {
+@Test(.timeLimit(.minutes(1))) func idleReachesPollingWithRealisticRPM() async {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     await r.settle(3)
@@ -81,14 +115,14 @@ private func kLineOptions(_ p: OBDProtocol) -> SimOptions {
     await r.session.stop()
 }
 
-@Test func canAutoDetectLearnsProtocol6() async {
+@Test(.timeLimit(.minutes(1))) func canAutoDetectLearnsProtocol6() async {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     #expect(await r.recorder.learned.contains(.can11_500))
     await r.session.stop()
 }
 
-@Test func voltageFallsBackToATRVWhenPID42Missing() async {
+@Test(.timeLimit(.minutes(1))) func voltageFallsBackToATRVWhenPID42Missing() async {
     var o = SimOptions(); o.supportsPID42 = false
     let r = Rig(.idle, options: o)
     #expect(await r.startAndWaitPolling())
@@ -98,7 +132,7 @@ private func kLineOptions(_ p: OBDProtocol) -> SimOptions {
     await r.session.stop()
 }
 
-@Test func voltageUsesPID42WhenAdvertised() async {
+@Test(.timeLimit(.minutes(1))) func voltageUsesPID42WhenAdvertised() async {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     let rec = r.recorder
@@ -107,21 +141,21 @@ private func kLineOptions(_ p: OBDProtocol) -> SimOptions {
     await r.session.stop()
 }
 
-@Test func kLineFastFallbackLearnsProtocol5() async {
+@Test(.timeLimit(.minutes(1))) func kLineFastFallbackLearnsProtocol5() async {
     let r = Rig(.idle, options: kLineOptions(.kwpFast))
     #expect(await r.startAndWaitPolling(seconds: 120))
     #expect(await r.recorder.learned.contains(.kwpFast))
     await r.session.stop()
 }
 
-@Test func kLineISO9141FallbackLearnsProtocol3() async {
+@Test(.timeLimit(.minutes(1))) func kLineISO9141FallbackLearnsProtocol3() async {
     let r = Rig(.idle, options: kLineOptions(.iso9141))
     #expect(await r.startAndWaitPolling(seconds: 120))
     #expect(await r.recorder.learned.contains(.iso9141))
     await r.session.stop()
 }
 
-@Test func rememberedProtocolIsUsedFirst() async {
+@Test(.timeLimit(.minutes(1))) func rememberedProtocolIsUsedFirst() async {
     let r = Rig(.idle, options: kLineOptions(.kwpFast), settings: SessionSettings(rememberedProtocol: .kwpFast))
     #expect(await r.startAndWaitPolling(seconds: 60))
     await r.session.stop()
@@ -144,7 +178,7 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     return (raised, escalated, cleared)
 }
 
-@Test func overheatingRaisesWarningThenEscalatesToCritical() async {
+@Test(.timeLimit(.minutes(1))) func overheatingRaisesWarningThenEscalatesToCritical() async {
     let r = Rig(.overheating)
     #expect(await r.startAndWaitPolling())
     await r.settle(150)
@@ -154,7 +188,7 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     await r.session.stop()
 }
 
-@Test func lowVoltageRaisesAlertAndClearsAfterRecovery() async {
+@Test(.timeLimit(.minutes(1))) func lowVoltageRaisesAlertAndClearsAfterRecovery() async {
     let r = Rig(.lowVoltage)
     #expect(await r.startAndWaitPolling())
     let rec = r.recorder
@@ -167,7 +201,7 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     await r.session.stop()
 }
 
-@Test func disconnectionScenarioReconnectsAndReadingsGoStale() async {
+@Test(.timeLimit(.minutes(1))) func disconnectionScenarioReconnectsAndReadingsGoStale() async {
     let r = Rig(.disconnection)
     let rec = r.recorder
     await r.session.start()
@@ -194,20 +228,19 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     await r.session.stop()
 }
 
-@Test func readDTCsReturnsStoredAndPending() async throws {
+@Test(.timeLimit(.minutes(1))) func readDTCsReturnsStoredAndPending() async throws {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     let session = r.session
     let task = Task { try await session.readDTCs() }
-    let rec = r.recorder
-    _ = await r.pump(seconds: 30) { await rec.isPolling && false }
-    let dtcs = try await task.value
+    guard let outcome = await r.result(of: task, seconds: 30) else { await r.session.stop(); return }
+    let dtcs = try outcome.get()
     #expect(dtcs.filter { $0.kind == .stored }.map(\.code) == ["P0128", "P0420", "P0455"])
     #expect(dtcs.filter { $0.kind == .pending }.map(\.code) == ["P0171"])
     await r.session.stop()
 }
 
-@Test func clearDTCsRefusedWhileEngineRunning() async {
+@Test(.timeLimit(.minutes(1))) func clearDTCsRefusedWhileEngineRunning() async {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     await r.settle(2)
@@ -215,24 +248,25 @@ private func alertLevels(_ samples: [Sample], metric: MetricID) -> (raised: [Ale
     let task = Task { () -> ClearDTCError? in
         do { try await session.clearDTCs(confirmed: true); return nil } catch let e as ClearDTCError { return e } catch { return nil }
     }
-    await r.settle(5)
-    #expect(await task.value == .engineRunning)
+    let cleared: ClearDTCError? = (await r.result(of: task, seconds: 30)).flatMap { $0.get() }
+    #expect(cleared == .engineRunning)
     await r.session.stop()
 }
 
-@Test func rawConsoleAnswersATIAndRejectsWrites() async throws {
+@Test(.timeLimit(.minutes(1))) func rawConsoleAnswersATIAndRejectsWrites() async throws {
     let r = Rig(.idle)
     #expect(await r.startAndWaitPolling())
     let session = r.session
     await session.setConsoleMode(true)
     let t1 = Task { try await session.sendRaw("ATI") }
-    await r.settle(5)
-    #expect(try await t1.value.contains("ELM327"))
+    let raw1 = await r.result(of: t1, seconds: 30)
+    #expect(try raw1?.get().contains("ELM327") == true)
     let t2 = Task { () -> Bool in
         do { _ = try await session.sendRaw("04"); return false } catch { return true }
     }
-    await r.settle(5)
-    #expect(await t2.value)
+    let raw2 = await r.result(of: t2, seconds: 30)
+    let rejected: Bool? = raw2.map { $0.get() }
+    #expect(rejected == true)
     await session.setConsoleMode(false)
     await session.stop()
 }

@@ -50,38 +50,72 @@ final class MockTransport: OBDTransport, @unchecked Sendable {
     static func reply(_ text: String) -> [[UInt8]] { [Array((text + "\r\r>").utf8)] }
 }
 
-/// Advances virtual time in small steps with real-time yields until `until` holds.
+/// Hard limits shared by every pump helper. A helper that reaches one records a test failure and returns, so a
+/// stalled test fails in seconds instead of hanging the CI job.
+enum PumpLimits {
+    static let maxIterations = 20_000
+    static let maxVirtualSeconds = 900.0
+    static let maxRealSeconds = 40.0   // below the one-minute `.timeLimit` on the suites
+}
+
+/// Advances virtual time in small steps with real-time yields until `until` holds. Virtual time moves on EVERY
+/// iteration (the real-time yields let replies hop between actors). Returns false when `seconds` elapse, or when a
+/// hard cap is hit (which also records a failure).
 @discardableResult
 func pump(_ time: ManualTimeSource, seconds: Double, step: Double = 0.1,
           until: @Sendable () async -> Bool) async -> Bool {
+    let limit = min(seconds, PumpLimits.maxVirtualSeconds)
+    let started = ContinuousClock.now
+    let overrunsAtStart = time.advanceOverruns
     var t = 0.0
-    while t < seconds {
+    var iterations = 0
+    while t < limit {
         if await until() { return true }
-        await time.advance(by: .milliseconds(Int(step * 1000)))
+        iterations += 1
+        if iterations > PumpLimits.maxIterations
+            || ContinuousClock.now - started > .seconds(PumpLimits.maxRealSeconds)
+            || time.advanceOverruns != overrunsAtStart {
+            Issue.record("pump gave up after \(iterations) iterations, \(t) virtual s (cap hit or clock spinning)")
+            return false
+        }
+        await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
+        for _ in 0..<5 { await Task.yield() }
         try? await Task.sleep(for: .milliseconds(2))
         t += step
     }
     return await until()
 }
 
-/// Like `pump`, but only advances virtual time on iterations where the transport saw no new traffic during the
-/// real-time yield. That keeps virtual request timeouts from firing while a reply is still hopping between
-/// actors on a slow runner. Idle sessions (only sleeping) still advance every iteration.
+/// Like `pump`, but after every advance it waits (bounded) until the transport has stopped seeing new traffic, so
+/// virtual request timeouts cannot fire while a reply is still hopping between actors on a slow runner. Virtual
+/// time ALWAYS advances once per iteration, even when the session polls continuously.
 @discardableResult
 func pumpSession(_ time: ManualTimeSource, _ transport: MockTransport, seconds: Double, step: Double = 0.05,
                  until: @Sendable () async -> Bool) async -> Bool {
+    let limit = min(seconds, PumpLimits.maxVirtualSeconds)
+    let started = ContinuousClock.now
+    let overrunsAtStart = time.advanceOverruns
     var t = 0.0
-    var lastSent = -1
-    while t < seconds {
+    var iterations = 0
+    while t < limit {
         if await until() { return true }
-        let sent = transport.sent.count
-        if sent == lastSent || lastSent < 0 {
-            await time.advance(by: .milliseconds(Int(step * 1000)))
-            t += step
+        iterations += 1
+        if iterations > PumpLimits.maxIterations
+            || ContinuousClock.now - started > .seconds(PumpLimits.maxRealSeconds)
+            || time.advanceOverruns != overrunsAtStart {
+            Issue.record("pumpSession gave up after \(iterations) iterations, \(t) virtual s (cap hit or clock spinning)")
+            return false
         }
-        lastSent = sent
-        for _ in 0..<5 { await Task.yield() }
-        try? await Task.sleep(for: .milliseconds(2))
+        await time.advance(by: .milliseconds(max(1, Int(step * 1000))))
+        t += step
+        var last = transport.sent.count
+        for _ in 0..<10 {   // at most 10 quiet-down rounds (about 20 ms real time) per virtual step
+            for _ in 0..<5 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(2))
+            let now = transport.sent.count
+            if now == last { break }
+            last = now
+        }
     }
     return await until()
 }

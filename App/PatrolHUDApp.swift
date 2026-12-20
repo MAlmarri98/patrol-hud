@@ -10,6 +10,7 @@ struct PatrolHUDApp: App {
         WindowGroup {
             RootView()
                 .environment(AppModel.shared)
+                .task { AppModel.shared.applyLaunchOptions(LaunchOptions.current) }
         }
         .onChange(of: scenePhase) { _, phase in
             Task { @MainActor in AppModel.shared.setForeground(phase == .active) }

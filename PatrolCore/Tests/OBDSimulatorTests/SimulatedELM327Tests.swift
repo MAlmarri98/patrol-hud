@@ -38,13 +38,21 @@ final class SimRig: @unchecked Sendable {
         await wire.clear()
         try await sim.send(Array((cmd + "\r").utf8))
         var waited = 0.0
-        while waited < maxSeconds {
-            await time.advance(by: .milliseconds(100))
+        let started = ContinuousClock.now
+        let overruns = time.advanceOverruns
+        while waited < min(maxSeconds, 120) {
+            await time.advance(by: .milliseconds(100))   // always advances, whatever the wire is doing
             waited += 0.1
+            for _ in 0..<3 { await Task.yield() }
             try? await Task.sleep(for: .milliseconds(1))
             let t = await wire.text
             if t.hasSuffix(">") { return t }
+            if ContinuousClock.now - started > .seconds(30) || time.advanceOverruns != overruns {
+                Issue.record("request(\(cmd)) gave up: real-time cap hit or clock spinning")
+                return await wire.text
+            }
         }
+        Issue.record("request(\(cmd)) saw no \">\" prompt within \(maxSeconds) virtual s")
         return await wire.text
     }
 
@@ -72,7 +80,13 @@ final class SimRig: @unchecked Sendable {
     func sendAndAwaitSleep(_ cmd: String) async throws {
         await wire.clear()
         try await sim.send(Array((cmd + "\r").utf8))
-        for _ in 0..<2000 where time.pendingSleepers == 0 {
+        var polls = 0
+        while time.pendingSleepers == 0 {
+            polls += 1
+            if polls > 2000 {   // 2 s real time at most
+                Issue.record("sendAndAwaitSleep(\(cmd)): simulator never started its latency sleep")
+                return
+            }
             try? await Task.sleep(for: .milliseconds(1))
         }
     }
@@ -83,7 +97,7 @@ final class SimRig: @unchecked Sendable {
     }
 }
 
-@Test func echoUntilATE0() async throws {
+@Test(.timeLimit(.minutes(1))) func echoUntilATE0() async throws {
     let r = SimRig(.idle)
     try await r.open()
     let first = try await r.request("ATE0")
@@ -96,7 +110,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATH0") == ["OK"])
 }
 
-@Test func replyFormatEndsWithPrompt() async throws {
+@Test(.timeLimit(.minutes(1))) func replyFormatEndsWithPrompt() async throws {
     let r = SimRig(.idle)
     try await r.open()
     try await r.request("ATE0")
@@ -106,7 +120,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.request("ATI") == "ELM327 v1.5\r\r>")
 }
 
-@Test func unknownCommandsAnswerQuestionMark() async throws {
+@Test(.timeLimit(.minutes(1))) func unknownCommandsAnswerQuestionMark() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     #expect(try await r.lines("ATXYZ") == ["?"])
@@ -115,7 +129,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATSPZ") == ["?"])
 }
 
-@Test func autoDetectSearchesThenAnswersAndReportsProtocol() async throws {
+@Test(.timeLimit(.minutes(1))) func autoDetectSearchesThenAnswersAndReportsProtocol() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     #expect(try await r.lines("ATSP0") == ["OK"])
@@ -126,7 +140,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATDPN") == ["A6"])
 }
 
-@Test func bitmapsMatchActualPIDAnswers() async throws {
+@Test(.timeLimit(.minutes(1))) func bitmapsMatchActualPIDAnswers() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     var supported = Set<Int>()
@@ -146,7 +160,7 @@ final class SimRig: @unchecked Sendable {
     }
 }
 
-@Test func idleValuesDecodeWithStandardFormulas() async throws {
+@Test(.timeLimit(.minutes(1))) func idleValuesDecodeWithStandardFormulas() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     let rpm = try await r.bytes("010C")
@@ -161,7 +175,7 @@ final class SimRig: @unchecked Sendable {
     #expect(speed[2] == 0)
 }
 
-@Test func coldStartCoolantWarmsUp() async throws {
+@Test(.timeLimit(.minutes(1))) func coldStartCoolantWarmsUp() async throws {
     let r = SimRig(.coldStart)
     try await r.quietSetup()
     let c0 = try await r.bytes("0105")
@@ -172,7 +186,7 @@ final class SimRig: @unchecked Sendable {
     #expect(t > 50 && t < 62)
 }
 
-@Test func drivingSpeedFollowsCycle() async throws {
+@Test(.timeLimit(.minutes(1))) func drivingSpeedFollowsCycle() async throws {
     let r = SimRig(.driving)
     try await r.quietSetup()
     #expect(try await r.bytes("010D")[2] < 5)
@@ -181,7 +195,7 @@ final class SimRig: @unchecked Sendable {
     #expect(s > 100 && s <= 112)
 }
 
-@Test func overheatingCrossesCriticalCoolant() async throws {
+@Test(.timeLimit(.minutes(1))) func overheatingCrossesCriticalCoolant() async throws {
     let r = SimRig(.overheating)
     try await r.quietSetup()
     let c0 = Int(try await r.bytes("0105")[2]) - 40
@@ -191,7 +205,7 @@ final class SimRig: @unchecked Sendable {
     #expect(c1 > 112)
 }
 
-@Test func lowVoltageReportsLowVoltsOnPIDAndATRV() async throws {
+@Test(.timeLimit(.minutes(1))) func lowVoltageReportsLowVoltsOnPIDAndATRV() async throws {
     let r = SimRig(.lowVoltage)
     try await r.quietSetup()
     let v = try await r.bytes("0142")
@@ -199,7 +213,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATRV") == ["12.4V"])
 }
 
-@Test func missingPID42IsNoDataAndNotAdvertised() async throws {
+@Test(.timeLimit(.minutes(1))) func missingPID42IsNoDataAndNotAdvertised() async throws {
     var o = SimOptions(); o.supportsPID42 = false
     let r = SimRig(.idle, o)
     try await r.quietSetup()
@@ -212,7 +226,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATRV").last?.hasSuffix("V") == true)
 }
 
-@Test func kLineVariantRejectsAutoDetect() async throws {
+@Test(.timeLimit(.minutes(1))) func kLineVariantRejectsAutoDetect() async throws {
     var o = SimOptions(); o.failAutoDetect = true; o.workingProtocol = .kwpFast
     let r = SimRig(.idle, o)
     try await r.quietSetup()
@@ -228,7 +242,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("ATDPN") == ["5"])
 }
 
-@Test func kLineSlowInitDelaysFirstReply() async throws {
+@Test(.timeLimit(.minutes(1))) func kLineSlowInitDelaysFirstReply() async throws {
     var o = SimOptions(); o.workingProtocol = .iso9141
     let r = SimRig(.idle, o)
     try await r.quietSetup()
@@ -240,7 +254,7 @@ final class SimRig: @unchecked Sendable {
     #expect(await r.wire.text.contains("BUS INIT"))
 }
 
-@Test func canDTCsUseMultiFrameAndClearEmptiesThem() async throws {
+@Test(.timeLimit(.minutes(1))) func canDTCsUseMultiFrameAndClearEmptiesThem() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     _ = try await r.lines("ATS1")
@@ -256,7 +270,7 @@ final class SimRig: @unchecked Sendable {
     #expect(after.last?.hasPrefix("43 00") == true)
 }
 
-@Test func kLineDTCsHaveNoCountByteAndPadding() async throws {
+@Test(.timeLimit(.minutes(1))) func kLineDTCsHaveNoCountByteAndPadding() async throws {
     var o = SimOptions(); o.workingProtocol = .kwpFast; o.failAutoDetect = true
     let r = SimRig(.idle, o)
     try await r.quietSetup()
@@ -269,7 +283,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.lines("03") == ["43 00 00 00 00 00 00"])
 }
 
-@Test func headersOnShowEcuAddress() async throws {
+@Test(.timeLimit(.minutes(1))) func headersOnShowEcuAddress() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     #expect(try await r.lines("ATS1") == ["OK"])
@@ -278,7 +292,7 @@ final class SimRig: @unchecked Sendable {
     #expect(l.last?.hasPrefix("7E8 06 41 00") == true)
 }
 
-@Test func chunksRespectConfiguredBoundsAndAreDeterministic() async throws {
+@Test(.timeLimit(.minutes(1))) func chunksRespectConfiguredBoundsAndAreDeterministic() async throws {
     var o = SimOptions(); o.splitChunkSize = 2...4; o.seed = 42
     func run() async throws -> [Int] {
         let r = SimRig(.idle, o)
@@ -293,7 +307,7 @@ final class SimRig: @unchecked Sendable {
     #expect(a.count > 1)
 }
 
-@Test func responseLatencyIsHonoured() async throws {
+@Test(.timeLimit(.minutes(1))) func responseLatencyIsHonoured() async throws {
     var o = SimOptions(); o.responseLatency = .milliseconds(500)
     let r = SimRig(.idle, o)
     try await r.open()
@@ -304,12 +318,12 @@ final class SimRig: @unchecked Sendable {
     #expect(await r.wire.text.contains("ELM327"))
 }
 
-@Test func sendBeforeOpenThrows() async {
+@Test(.timeLimit(.minutes(1))) func sendBeforeOpenThrows() async {
     let r = SimRig(.idle)
     await #expect(throws: TransportError.notConnected) { try await r.sim.send([65]) }
 }
 
-@Test func atzResetsBusAndEcho() async throws {
+@Test(.timeLimit(.minutes(1))) func atzResetsBusAndEcho() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     _ = try await r.lines("0100")
@@ -319,7 +333,7 @@ final class SimRig: @unchecked Sendable {
     #expect(try await r.request("ATI").hasPrefix("ATI"))   // echo back on
 }
 
-@Test func scenarioSwitchTakesEffect() async throws {
+@Test(.timeLimit(.minutes(1))) func scenarioSwitchTakesEffect() async throws {
     let r = SimRig(.idle)
     try await r.quietSetup()
     #expect(Int(try await r.bytes("0105")[2]) - 40 == 90)
@@ -328,7 +342,7 @@ final class SimRig: @unchecked Sendable {
     #expect(Int(try await r.bytes("0105")[2]) - 40 > 112)
 }
 
-@Test func disconnectionScenarioFailsOpenThenDropsAfterInterval() async throws {
+@Test(.timeLimit(.minutes(1))) func disconnectionScenarioFailsOpenThenDropsAfterInterval() async throws {
     let r = SimRig(.disconnection)
     let stream = r.sim.states
     let log = StateLog()

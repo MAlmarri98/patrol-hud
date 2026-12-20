@@ -92,6 +92,20 @@ GitHub repo > Settings > Secrets and variables > Actions (encrypted; never commi
 
 The signed job needs paid-account profiles. A free account cannot produce these profiles reliably. The keychain and profile files are removed in an `if: always()` step. Do not paste any of these values into code, docs, issues or logs.
 
+## See it running (demo mode, no iPhone needed)
+
+The CI workflow has a `demo-preview` job that builds the app for the iOS simulator and runs it in demo mode on a Mac in the cloud.
+
+1. GitHub repo > Actions > open the latest `CI` run (green check). Scroll to Artifacts at the bottom of the run page.
+2. Download `demo-preview`: a ~40 s screen recording of the driving scenario plus screenshots for driving, overheating and low voltage. Unzip and open the `.mov` and `.png` files.
+3. Download `simulator-app`: it contains `PatrolHUD-simulator.zip` (a simulator build of the app, not installable on a real iPhone).
+4. To click through it yourself, upload that zip to a browser-based iOS simulator service such as Appetize.io, choose an iPhone device, and launch. In the app, pick a demo scenario (or use launch args `-demoScenario driving -skipOnboarding` if the service supports them).
+
+Notes:
+- You must create the Appetize.io (or similar) account yourself. Free tiers have limits (for example session minutes) and may change; check the service's current terms.
+- The simulator build has no real Bluetooth, so only demo mode works. Real BLE and CarPlay cannot be seen this way; they need a real iPhone and adapter.
+- Artifacts expire after the GitHub retention period (90 days by default).
+
 ## Swift on Windows (only to run `scripts/test-core.ps1`)
 
 Swift is NOT installed by any script. The scripts only check for it.
