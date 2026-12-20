@@ -288,7 +288,9 @@ struct OBDSessionTests {
         let outcome = Box<ClearDTCError?>(nil)
         let done = Box(false)
         let clearTask = Task {
-            do { try await session.clearDTCs(confirmed: true) } catch { outcome.value = error }
+            do { try await session.clearDTCs(confirmed: true) }
+            catch let e as ClearDTCError { outcome.value = e }
+            catch { }
             done.value = true
         }
         _ = await waitUntil(time, transport) { done.value }
