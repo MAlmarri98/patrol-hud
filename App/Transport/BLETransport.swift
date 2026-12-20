@@ -271,7 +271,7 @@ final class BLETransport: NSObject, OBDTransport, @unchecked Sendable {
         return text.contains("ELM") || text.contains(">")
     }
 
-    private func finalize() {
+    private func finalizeAdapter() {
         guard let p = peripheral, let w = writeChar, let n = notifyChar else { return }
         awaitingNotifyConfirmation = false
         probing = false
@@ -443,7 +443,7 @@ extension BLETransport: CBPeripheralDelegate {
             teardownAfterFailure(.noSerialCharacteristic, reason: error?.localizedDescription ?? "Notify failed")
             return
         }
-        if awaitingNotifyConfirmation && characteristic.isNotifying && !probing { finalize() }
+        if awaitingNotifyConfirmation && characteristic.isNotifying && !probing { finalizeAdapter() }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -455,7 +455,7 @@ extension BLETransport: CBPeripheralDelegate {
                 probeToken += 1
                 awaitingNotifyConfirmation = false
                 // Let the adapter finish its banner before the session starts talking.
-                queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.finalize() }
+                queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.finalizeAdapter() }
             }
             return
         }
