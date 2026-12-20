@@ -357,27 +357,30 @@ public actor ConsultIISession {
     public static let startRequest = "2212010401"
     public static let startAttempts = 3
     public static let keepAliveCommands = ["ATWM221201", "ATST64"]
-    /// Every 5th cycle (0, 5, 10, ...) also polls the slow ids.
-    public static let slowEvery = 5
+    /// Pause when a cycle has nothing to poll (no visible rows); the adapter keepalive covers the ECU.
+    public static let idlePause: Duration = .milliseconds(100)
     /// This many consecutive non-ok replies in the poll loop ends the session as failed.
     public static let maxConsecutiveFailures = 20
 
     /// "22" + id + "1" (trailing 1 = expected reply count).
     public static func pollCommand(_ id: UInt16) -> String { "22" + ConsultIIHex.id(id) + "1" }
 
-    /// Ids polled in cycle `cycle` (0-based), in order, with the default (live screen) lists.
+    /// Ids polled in cycle `cycle` (0-based), in order, with the default lists (static ids read in cycle 0).
     public static func pollIDs(cycle: Int) -> [UInt16] {
-        pollIDs(cycle: cycle, fast: ConsultIICandidates.fastIDs, slow: ConsultIICandidates.slowIDs,
-                once: ConsultIICandidates.staticIDs)
+        let once: [UInt16] = cycle == 0 ? ConsultIICandidates.staticIDs : []
+        return pollIDs(cycle: cycle, fast: ConsultIICandidates.fastIDs, slow: ConsultIICandidates.slowIDs, once: once)
     }
 
-    /// Fast ids every cycle; slow ids every `slowEvery`th cycle; `once` ids only in cycle 0 (not repeated).
+    /// All `fast` ids every cycle, then ONE `slow` id round-robin (`slow[cycle % slow.count]`), then every
+    /// `once` id (the caller passes only the once ids not read yet). Duplicates are dropped.
     public static func pollIDs(cycle: Int, fast: [UInt16], slow: [UInt16], once: [UInt16]) -> [UInt16] {
-        guard cycle % slowEvery == 0 else { return fast }
-        var ids = fast + slow
-        if cycle == 0 {
-            for id in once where !ids.contains(id) { ids.append(id) }
+        var ids: [UInt16] = []
+        for id in fast where !ids.contains(id) { ids.append(id) }
+        if !slow.isEmpty {
+            let id = slow[cycle % slow.count]
+            if !ids.contains(id) { ids.append(id) }
         }
+        for id in once where !ids.contains(id) { ids.append(id) }
         return ids
     }
 
@@ -385,7 +388,9 @@ public actor ConsultIISession {
     private let time: any TimeSource
     private var fastIDs: [UInt16]
     private var slowIDs: [UInt16]
-    private let onceIDs: [UInt16]
+    private var onceIDs: [UInt16]
+    /// Once ids already attempted this session (not polled again).
+    private var onceDone: Set<UInt16> = []
     private var orderedIDs: [UInt16] {
         var ids = fastIDs + slowIDs
         for id in onceIDs where !ids.contains(id) { ids.append(id) }
@@ -411,8 +416,8 @@ public actor ConsultIISession {
     private var waitToken = 0
 
     /// `transport.inbound` is single-consumer: use one session per transport instance.
-    /// `fastIDs` are polled every cycle, `slowIDs` every `slowEvery`th cycle, `onceIDs` once per session
-    /// (cycle 0). Defaults: the full candidate list (live screen).
+    /// `fastIDs` are polled every cycle, `slowIDs` one per cycle round-robin, `onceIDs` once per session.
+    /// Defaults: the full candidate list.
     public init(transport: any OBDTransport, time: any TimeSource = SystemTimeSource(),
                 requestTimeout: Duration = .seconds(2), openTimeout: Duration = .seconds(20),
                 fastIDs: [UInt16] = ConsultIICandidates.fastIDs, slowIDs: [UInt16] = ConsultIICandidates.slowIDs,
@@ -435,6 +440,7 @@ public actor ConsultIISession {
     public func start() async {
         guard runTask == nil else { return }
         rowsByID = Self.freshRows(orderedIDs)
+        onceDone = []
         updatesCont.yield(snapshot())
         setState(.connecting)
         runTask = Task { await self.run() }
@@ -448,10 +454,12 @@ public actor ConsultIISession {
     }
 
     /// Replaces the poll lists (takes effect from the next cycle). New ids get fresh rows; existing rows are kept.
-    public func setPollIDs(fast: [UInt16], slow: [UInt16]) {
+    /// `once` nil keeps the current once list; once ids already read are not read again.
+    public func setPollIDs(fast: [UInt16], slow: [UInt16], once: [UInt16]? = nil) {
         fastIDs = fast
         slowIDs = slow
-        for id in fast + slow where rowsByID[id] == nil {
+        if let once { onceIDs = once }
+        for id in fast + slow + onceIDs where rowsByID[id] == nil {
             let c = ConsultIICandidates.candidate(for: id)
             rowsByID[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit, confidence: c.confidence)
         }
@@ -620,7 +628,12 @@ public actor ConsultIISession {
         var cycle = 0
         var failures = 0
         while !Task.isCancelled {
-            let ids = Self.pollIDs(cycle: cycle, fast: fastIDs, slow: slowIDs, once: onceIDs)
+            let pendingOnce = onceIDs.filter { !onceDone.contains($0) }
+            let ids = Self.pollIDs(cycle: cycle, fast: fastIDs, slow: slowIDs, once: pendingOnce)
+            for id in pendingOnce { onceDone.insert(id) }
+            if ids.isEmpty {
+                try await time.sleep(for: Self.idlePause)
+            }
             for id in ids {
                 try Task.checkCancellation()
                 let raw = try await exchange(Self.pollCommand(id), timeout: requestTimeout)

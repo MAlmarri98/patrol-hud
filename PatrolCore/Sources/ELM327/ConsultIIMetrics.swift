@@ -90,30 +90,20 @@ public enum ConsultIIMetrics {
         keyByID.first { $0.value == key }?.key
     }
 
-    /// Main-session core poll lists: fast ids every cycle, slow ids every `ConsultIISession.slowEvery`th cycle.
-    public static let fastIDs: [UInt16] = [0x1201, 0x1102, 0x1209, 0x1123, 0x1124, 0x1204]
-    public static let slowIDs: [UInt16] = [0x1101, 0x1103]
-    public static var dashboardIDs: [UInt16] { fastIDs + slowIDs }
+    /// The fixed top gauge (RPM + speed): polled every cycle by the main session.
+    public static let fastIDs: [UInt16] = [0x1201, 0x1102]
+    /// Ids the alert rules need when present (coolant, battery).
+    public static let alertIDs: [UInt16] = [0x1101, 0x1103]
 
-    /// Layout ids that may join the fast list (fast-changing signals).
-    public static let fastCapableIDs: Set<UInt16> = [0x1206, 0x1207, 0x1208, 0x120D, 0x120E, 0x120F, 0x1210]
-    /// At most this many layout ids are added to the fast list; the rest go to the slow list.
-    public static let maxExtraFast = 3
-
-    /// Poll lists for the main session: core ids plus every id the layout uses (bounded: a layout has at most
-    /// 2 flanks + 6 strip slots, so at most 8 extra ids, of which `maxExtraFast` can be fast).
-    public static func pollPlan(layoutKeys: [MetricKey]) -> (fast: [UInt16], slow: [UInt16]) {
-        var fast = fastIDs
-        var slow = slowIDs
-        var addedFast = 0
-        for key in layoutKeys {
+    /// Poll lists for the main session: only what is shown or needed. `fast` = RPM + speed (every cycle);
+    /// `slow` = the layout ids in order (deduped), then the ids of `alertKeys` (alert rule metrics), polled
+    /// round-robin one per cycle. Unmapped keys are skipped.
+    public static func pollPlan(layoutKeys: [MetricKey], alertKeys: [MetricKey] = []) -> (fast: [UInt16], slow: [UInt16]) {
+        let fast = fastIDs
+        var slow: [UInt16] = []
+        for key in layoutKeys + alertKeys {
             guard let id = consultID(for: key), !fast.contains(id), !slow.contains(id) else { continue }
-            if fastCapableIDs.contains(id), addedFast < maxExtraFast {
-                fast.append(id)
-                addedFast += 1
-            } else {
-                slow.append(id)
-            }
+            slow.append(id)
         }
         return (fast, slow)
     }

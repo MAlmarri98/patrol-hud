@@ -104,13 +104,18 @@ import PIDDecoding
         let slow: [UInt16] = [0x1103]
         let once: [UInt16] = [0x1100, 0x1201]
         #expect(ConsultIISession.pollIDs(cycle: 0, fast: fast, slow: slow, once: once) == [0x1201, 0x1101, 0x1103, 0x1100])
-        #expect(ConsultIISession.pollIDs(cycle: 1, fast: fast, slow: slow, once: once) == fast)
-        #expect(ConsultIISession.pollIDs(cycle: 5, fast: fast, slow: slow, once: once) == [0x1201, 0x1101, 0x1103])
+        #expect(ConsultIISession.pollIDs(cycle: 1, fast: fast, slow: slow, once: []) == [0x1201, 0x1101, 0x1103])
+        // Round-robin: one slow id per cycle, in order, wrapping.
+        let rr: [UInt16] = [0x1209, 0x1123, 0x1125]
+        let seq = (0..<6).map { ConsultIISession.pollIDs(cycle: $0, fast: [0x1201], slow: rr, once: []) }
+        #expect(seq.map { $0.count } == [2, 2, 2, 2, 2, 2])
+        #expect(seq.map { $0[0] } == [0x1201, 0x1201, 0x1201, 0x1201, 0x1201, 0x1201])
+        #expect(seq.map { $0[1] } == [0x1209, 0x1123, 0x1125, 0x1209, 0x1123, 0x1125])
+        // Nothing visible / selected: empty cycle.
+        #expect(ConsultIISession.pollIDs(cycle: 4, fast: [], slow: [], once: []).isEmpty)
         let c0 = ConsultIISession.pollIDs(cycle: 0)
-        let c5 = ConsultIISession.pollIDs(cycle: 5)
-        #expect(c0.count == 48)
-        #expect(c5.count == 42)
-        #expect(ConsultIISession.pollIDs(cycle: 3).count == 5)
+        #expect(c0.count == 5 + 1 + 6)
+        #expect(ConsultIISession.pollIDs(cycle: 3).count == 6)
     }
 
     @Test func safetyFilter() {
@@ -172,16 +177,46 @@ import PIDDecoding
         return await cond()
     }
 
+    @Test func setPollIDsChangesPollSetAndReadsOnceIDsOnce() async {
+        let transport = makeTransport()
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2),
+                                       fastIDs: [0x1201], slowIDs: [], onceIDs: [0x1300])
+        await session.start()
+        let initCount = ConsultIISession.initCommands.count + 2 + 2
+        let first = await waitFor { transport.sent.count >= initCount + 6 }
+        #expect(first)
+        await session.setPollIDs(fast: [0x1101], slow: [], once: [0x1300, 0x1100])
+        let mark = transport.sent.count
+        let second = await waitFor { transport.sent.count >= mark + 12 }
+        #expect(second)
+        await session.stop()
+        let polled = Array(transport.sent.dropFirst(initCount))
+        let reads = polled.filter { $0.hasPrefix("22") }
+        #expect(reads.filter { $0 == "2213001" }.count == 1)       // static: read once
+        #expect(reads.filter { $0 == "2211001" }.count == 1)       // newly visible static: read once
+        #expect(Set(reads) == ["2212011", "2213001", "2211011", "2211001"])
+        let tail = Array(reads.suffix(5))
+        #expect(tail == ["2211011", "2211011", "2211011", "2211011", "2211011"])   // only the new poll set
+        let rows = await session.snapshot()
+        #expect(rows.map { $0.id } == [0x1101, 0x1300, 0x1100])
+        let lists = await session.pollLists()
+        #expect(lists.fast == [0x1101])
+        #expect(lists.slow.isEmpty)
+    }
+
     @Test func scriptedInitRetryKeepaliveAndPollCadence() async {
         let transport = makeTransport()
-        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2))
+        // Live-screen style lists: every value id each cycle, static ids once.
+        let all: [UInt16] = ConsultIICandidates.fastIDs + ConsultIICandidates.slowIDs
+        let session = ConsultIISession(transport: transport, time: SystemTimeSource(), requestTimeout: .seconds(2),
+                                       fastIDs: all, slowIDs: [], onceIDs: ConsultIICandidates.staticIDs)
         let states = Box<[ConsultIIState]>([])
         let stream = session.stateStream
         let collector = Task { for await s in stream { states.value.append(s) } }
 
         await session.start()
         let initCount = ConsultIISession.initCommands.count + 2 + 2
-        let pollTarget = 113   // cycles 0..5 (110) plus part of cycle 6
+        let pollTarget = 261   // cycles 0..5 (258) plus part of cycle 6
         let reached = await waitFor { transport.sent.count >= initCount + pollTarget }
         #expect(reached)
         await session.stop()
@@ -195,8 +230,12 @@ import PIDDecoding
         for c in sent { #expect(ConsultIISafety.isAllowed(c), "\(c)") }
 
         var expectedPoll: [String] = []
-        for cycle in 0..<6 { expectedPoll += ConsultIISession.pollIDs(cycle: cycle).map(ConsultIISession.pollCommand) }
-        #expect(expectedPoll.count == 110)   // 48 + 4 x 5 + 42
+        for cycle in 0..<6 {
+            let once: [UInt16] = cycle == 0 ? ConsultIICandidates.staticIDs : []
+            let ids = ConsultIISession.pollIDs(cycle: cycle, fast: all, slow: [], once: once)
+            expectedPoll += ids.map(ConsultIISession.pollCommand)
+        }
+        #expect(expectedPoll.count == 258)   // 48 + 5 x 42
         #expect(Array(sent.dropFirst(initCount).prefix(expectedPoll.count)) == expectedPoll)
         #expect(Array(expectedPoll.prefix(5)) == ["2212011", "2211011", "2211031", "2211021", "2212091"])
 

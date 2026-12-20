@@ -28,6 +28,8 @@ struct ConsultIILiveView: View {
                                 .padding(.top, 6)
                             ForEach(sectionRows) { row in
                                 ConsultIIRowView(row: row)
+                                    .onAppear { runner.rowAppeared(row.id) }
+                                    .onDisappear { runner.rowDisappeared(row.id) }
                             }
                         }
                     }

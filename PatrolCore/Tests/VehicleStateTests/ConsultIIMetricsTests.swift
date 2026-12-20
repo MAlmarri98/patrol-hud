@@ -89,18 +89,34 @@ import ELM327
         #expect(Set(unconfirmed) == [0x1118, 0x1119, 0x1108, 0x1110])
     }
 
-    @Test func pollPlanBounded() {
+    @Test func pollPlanOnlyShownValues() {
+        // Nothing selected, no alerts: only the fixed RPM / speed gauge.
         let none = ConsultIIMetrics.pollPlan(layoutKeys: [])
-        #expect(none.fast == ConsultIIMetrics.fastIDs)
-        #expect(none.slow == ConsultIIMetrics.slowIDs)
+        #expect(none.fast == [0x1201, 0x1102])
+        #expect(none.slow.isEmpty)
         func key(_ id: UInt16) -> MetricKey { ConsultIIMetrics.key(for: id) ?? .standard(.load) }
+        // Selected values in layout order; duplicates, rpm/speed and unmapped keys skipped; no cap.
         let layout: [MetricKey] = [key(0x1206), key(0x1207), key(0x1208), key(0x120D), key(0x1150), key(0x1118),
-                                   .standard(.rpm), .standard(.load), key(0x1206)]
+                                   .standard(.rpm), .standard(.load), key(0x1206), key(0x1209), key(0x1123),
+                                   key(0x1125)]
         let plan = ConsultIIMetrics.pollPlan(layoutKeys: layout)
-        #expect(plan.fast == ConsultIIMetrics.fastIDs + [0x1206, 0x1207, 0x1208])
-        #expect(plan.slow == ConsultIIMetrics.slowIDs + [0x120D, 0x1150, 0x1118])
-        let all = plan.fast + plan.slow
-        #expect(Set(all).count == all.count)
+        #expect(plan.fast == [0x1201, 0x1102])
+        #expect(plan.slow == [0x1206, 0x1207, 0x1208, 0x120D, 0x1150, 0x1118, 0x1209, 0x1123, 0x1125])
+        // Alert metrics are added only when alert rules exist for them.
+        let alertKeys: [MetricKey] = AlertSettings.defaults.rules.map { $0.metric }
+        let withAlerts = ConsultIIMetrics.pollPlan(layoutKeys: [key(0x1209)], alertKeys: alertKeys)
+        #expect(withAlerts.slow == [0x1209, 0x1101, 0x1103])
+        let noAlerts = ConsultIIMetrics.pollPlan(layoutKeys: [key(0x1209)], alertKeys: [])
+        #expect(noAlerts.slow == [0x1209])
+        let shown = ConsultIIMetrics.pollPlan(layoutKeys: [.standard(.coolant)], alertKeys: alertKeys)
+        #expect(shown.slow == [0x1101, 0x1103])
+        // Round-robin: rpm + speed every cycle, one other per cycle.
+        #expect(ConsultIISession.pollIDs(cycle: 0, fast: withAlerts.fast, slow: withAlerts.slow, once: [])
+                == [0x1201, 0x1102, 0x1209])
+        #expect(ConsultIISession.pollIDs(cycle: 1, fast: withAlerts.fast, slow: withAlerts.slow, once: [])
+                == [0x1201, 0x1102, 0x1101])
+        #expect(ConsultIISession.pollIDs(cycle: 5, fast: withAlerts.fast, slow: withAlerts.slow, once: [])
+                == [0x1201, 0x1102, 0x1103])
     }
 
     @Test func confidenceLevels() {
@@ -127,7 +143,7 @@ import ELM327
         #expect(ConsultIIMetrics.key(for: 0x110D) != nil)
         #expect(ConsultIIMetrics.key(for: 0x1118) != nil)   // selectable, labelled "(unconfirmed)"
         for id: UInt16 in [0x1302, 0x1300, 0x1106, 0x112D] { #expect(ConsultIIMetrics.key(for: id) == nil) }
-        for id in ConsultIIMetrics.dashboardIDs {
+        for id in ConsultIIMetrics.fastIDs + ConsultIIMetrics.alertIDs {
             #expect(ConsultIICandidates.candidate(for: id).confidence != .unconfirmed)
         }
         let s = ConsultIIMetrics.supported
@@ -172,7 +188,38 @@ import ELM327
         #expect(snap.reading(ConsultIIMetrics.mafVoltage.key).value == 1.65)
         #expect(snap.reading(.standard(.load)).value == nil) // not provided by Consult: "--"
         let stale = reducer.snapshot(now: t0.addingTimeInterval(3), alerts: [])
-        #expect(stale.reading(.standard(.rpm)).value == nil) // fast class: stale after 2 s
+        #expect(stale.reading(.standard(.rpm)).value == nil) // standard mode: fast class stale after 2 s
+    }
+
+    @Test func consultHoldsLastValueWhilePolling() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        var reducer = VehicleStateReducer()
+        reducer.holdsLastValue = true
+        // Before the first reading: "--".
+        reducer.apply(.state(ConsultIIMetrics.sessionState(.connecting)))
+        #expect(reducer.snapshot(now: t0, alerts: []).reading(.standard(.rpm)).value == nil)
+        reducer.apply(.state(ConsultIIMetrics.sessionState(.running)))
+        #expect(reducer.snapshot(now: t0, alerts: []).reading(.standard(.coolant)).value == nil)
+        reducer.apply(.sample(Sample(key: .standard(.rpm), value: 862.5, date: t0)))
+        reducer.apply(.sample(Sample(key: .standard(.coolant), value: 86, date: t0)))
+        // Late values keep their last good reading (no flicker), as fresh.
+        let late = reducer.snapshot(now: t0.addingTimeInterval(60), alerts: [])
+        #expect(late.reading(.standard(.rpm)).value == 862.5)
+        #expect(late.reading(.standard(.rpm)).status == .fresh)
+        #expect(late.reading(.standard(.coolant)).value == 86)
+        #expect(late.engine == .running)
+        #expect(late.reading(.standard(.load)).value == nil)
+        // After stop / disconnect: "--".
+        reducer.apply(.state(ConsultIIMetrics.sessionState(.idle)))
+        let stopped = reducer.snapshot(now: t0.addingTimeInterval(61), alerts: [])
+        #expect(stopped.reading(.standard(.rpm)).value == nil)
+        #expect(stopped.reading(.standard(.coolant)).value == nil)
+        // Standard mode (default) still blanks stale values.
+        var standard = VehicleStateReducer()
+        standard.apply(.state(.polling))
+        standard.apply(.sample(Sample(key: .standard(.rpm), value: 862.5, date: t0)))
+        #expect(standard.snapshot(now: t0.addingTimeInterval(60), alerts: []).reading(.standard(.rpm)).value == nil)
+        #expect(standard.snapshot(now: t0.addingTimeInterval(60), alerts: []).reading(.standard(.rpm)).status == .stale)
     }
 
     @Test func routingGate() {

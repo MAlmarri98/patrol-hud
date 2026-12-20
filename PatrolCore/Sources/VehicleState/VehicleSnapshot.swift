@@ -52,6 +52,10 @@ public struct VehicleStateReducer: Sendable {
 
     /// When true, `.polling` is reported as `ConnectionStatus.demo` (simulated transport).
     public var isDemo: Bool = false
+    /// Consult II mode: while polling, a value keeps its last good reading (shown as `.fresh`) however old it
+    /// is, so late / round-robin values never flicker to "--". It still becomes "--" when the session leaves
+    /// `.polling` (stop / disconnect), and keys never sampled stay missing. Standard OBD keeps `false`.
+    public var holdsLastValue: Bool = false
 
     public init(staleAfter: [PollClass: Duration] = [
         .fast: .seconds(2), .medium: .seconds(3), .slow: .seconds(10), .verySlow: .seconds(15),
@@ -105,7 +109,7 @@ public struct VehicleStateReducer: Sendable {
             case .invalidated(let date):
                 readings[key] = Reading(value: nil, date: date, status: .stale)
             case .value(let v, let date):
-                if polling && isFresh(date: date, key: key, now: now) {
+                if polling && (holdsLastValue || isFresh(date: date, key: key, now: now)) {
                     readings[key] = Reading(value: v, date: date, status: .fresh)
                 } else {
                     readings[key] = Reading(value: nil, date: date, status: .stale)

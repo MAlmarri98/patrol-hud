@@ -190,16 +190,18 @@ enum MainSession: Sendable {
         updateScreenAwake()
     }
 
-    /// Read-only Consult II main session. Polls the core dashboard ids plus every id the current layout uses
+    /// Read-only Consult II main session. Polls only RPM + speed plus the ids the layout and alert rules use
     /// (ConsultIIMetrics.pollPlan); everything goes through `handle(_:)` so alerts, trips and staleness are shared.
+    /// The reducer holds last values while polling (no flicker to "--").
     private func startConsultSession() {
         reducer.isDemo = false
+        reducer.holdsLastValue = true
         simulator = nil
         let ble = BLETransport(adapter: storedSettings.adapter)
         ble.onAdapterResolved = { [weak self] record in
             Task { @MainActor in self?.adapterResolved(record) }
         }
-        let plan = ConsultIIMetrics.pollPlan(layoutKeys: Self.layoutKeys(storedSettings.layout))
+        let plan = Self.consultPollPlan(storedSettings)
         let c = ConsultIISession(transport: ble, fastIDs: plan.fast, slowIDs: plan.slow, onceIDs: [])
         let started = Task { await c.start() }
         active = .consult(c, started: started)
@@ -467,6 +469,11 @@ enum MainSession: Sendable {
         [layout.left, layout.right] + layout.strip
     }
 
+    private static func consultPollPlan(_ settings: AppSettings) -> (fast: [UInt16], slow: [UInt16]) {
+        let alertKeys: [MetricKey] = settings.alerts.rules.map { $0.metric }
+        return ConsultIIMetrics.pollPlan(layoutKeys: layoutKeys(settings.layout), alertKeys: alertKeys)
+    }
+
     private func settingsDidChange(from old: AppSettings, to new: AppSettings) {
         try? settingsStore.save(new)
 
@@ -483,8 +490,8 @@ enum MainSession: Sendable {
             Task { await s.update(settings: sessionSettings) }
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
-        if old.layout != new.layout, case .consult(let c, _)? = active {
-            let plan = ConsultIIMetrics.pollPlan(layoutKeys: Self.layoutKeys(new.layout))
+        if old.layout != new.layout || old.alerts.rules != new.alerts.rules, case .consult(let c, _)? = active {
+            let plan = Self.consultPollPlan(new)
             let fast: [UInt16] = plan.fast
             let slow: [UInt16] = plan.slow
             Task { await c.setPollIDs(fast: fast, slow: slow) }
