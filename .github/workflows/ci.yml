@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -48,17 +49,6 @@ jobs:
           xcodebuild test -project PatrolHUD.xcodeproj -scheme PatrolHUD \
             -destination "$DEST" -resultBundlePath build/Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO
-      - name: Compile-only build with CarPlay flag on
-        run: |
-          set -o pipefail
-          DEST="$(scripts/pick-simulator.sh)"
-          xcodebuild build -project PatrolHUD.xcodeproj -scheme PatrolHUD \
-            -destination "$DEST" -derivedDataPath build/DerivedCarPlay \
-            PATROL_CARPLAY=YES CODE_SIGNING_ALLOWED=NO
-      - name: Check CarPlay scene role is present only when flag is on
-        run: |
-          PLIST=$(find build/DerivedCarPlay -path '*PatrolHUD.app/Info.plist' | head -n 1)
-          /usr/libexec/PlistBuddy -c "Print :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName" "$PLIST"
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v4
@@ -66,6 +56,50 @@ jobs:
           name: xcresult
           path: build/*.xcresult
           if-no-files-found: ignore
+
+  carplay-flag:
+    name: CarPlay flag build + Info.plist check
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Compile-only build with CarPlay flag on
+        run: |
+          set -o pipefail
+          DEST="$(scripts/pick-simulator.sh)"
+          xcodebuild build -project PatrolHUD.xcodeproj -scheme PatrolHUD \
+            -destination "$DEST" -derivedDataPath build/DerivedCarPlay \
+            PATROL_CARPLAY=YES CODE_SIGNING_ALLOWED=NO
+      - name: Compile-only build with CarPlay flag off
+        run: |
+          set -o pipefail
+          DEST="$(scripts/pick-simulator.sh)"
+          xcodebuild build -project PatrolHUD.xcodeproj -scheme PatrolHUD \
+            -destination "$DEST" -derivedDataPath build/DerivedNoCarPlay \
+            PATROL_CARPLAY=NO CODE_SIGNING_ALLOWED=NO
+      - name: Check CarPlay scene role is present only when flag is on
+        run: |
+          set -eu
+          KEY=":UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName"
+          ON=$(find build/DerivedCarPlay -path '*PatrolHUD.app/Info.plist' | head -n 1)
+          OFF=$(find build/DerivedNoCarPlay -path '*PatrolHUD.app/Info.plist' | head -n 1)
+          echo "Flag on plist: $ON"
+          /usr/libexec/PlistBuddy -c "Print $KEY" "$ON"
+          echo "Flag off plist: $OFF"
+          if /usr/libexec/PlistBuddy -c "Print $KEY" "$OFF" >/dev/null 2>&1; then
+            echo "CarPlay scene role must be absent when flag is off" >&2
+            exit 1
+          fi
 
   demo-preview:
     name: Demo preview (simulator video + screenshots)

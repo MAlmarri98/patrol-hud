@@ -510,7 +510,7 @@ App/PatrolHUD-CarPlay.entitlements          com.apple.developer.carplay-driving-
   PATROL_APP_ENTITLEMENTS = $(APP_ENTITLEMENTS_$(PATROL_CARPLAY))
   ```
   (WP0 change.) `project.yml` applies these at target level: every target gets `SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PATROL_SWIFT_CONDITIONS)`, and only the app target gets `CODE_SIGN_ENTITLEMENTS = $(PATROL_APP_ENTITLEMENTS)`. Why: XcodeGen's project-level DEBUG preset cannot shadow these values, and the widget and test targets never pick up the app entitlements.
-  Turn it on with `xcodebuild ... PATROL_CARPLAY=YES` or by editing the value. The CarPlay scene is declared dynamically in AppDelegate under `#if`, so Info.plist is identical in both modes.
+  Turn it on with `xcodebuild ... PATROL_CARPLAY=YES` or by editing the value. The CarPlay scene is declared dynamically in AppDelegate under `#if`, so Info.plist differs only by the CarPlay UISceneConfigurations role, added via the preprocessed App/PatrolHUD-Info.plist when the flag is on.
 - Signing: `Signing.xcconfig` sets `CODE_SIGN_STYLE = Automatic`, `DEVELOPMENT_TEAM =` (empty) and `BUNDLE_ID_PREFIX = com.example`, then `#include? "Signing.local.xcconfig"`. CI overrides via command-line settings. No certificates, profiles or team secrets in the repo. `.gitignore` covers `*.xcodeproj` (generated), `Signing.local.xcconfig`, `*.p12`, `*.mobileprovision`, `build/` and `.build/`.
 
 ## 7. CI and scripts (WP9)
