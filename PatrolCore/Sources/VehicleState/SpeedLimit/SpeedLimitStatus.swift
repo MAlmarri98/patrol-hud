@@ -101,6 +101,7 @@ public enum SpeedLimitStatusFormatter {
         out.append(("Overpass request", requestText(s, now: now)))
         if let src = s.dataSource {
             switch src {
+            case .bundled(let d): out.append(("Road data source", "built-in UAE data (OSM, \(isoDate(d)))"))
             case .network(let host): out.append(("Road data source", "Overpass server \(host)"))
             case .disk(let d):
                 let days = Int(max(0, now.timeIntervalSince(d)) / 86_400)
@@ -132,7 +133,18 @@ public enum SpeedLimitStatusFormatter {
         "Speed limit status\n" + lines(s, now: now).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
     }
 
+    /// yyyy-MM-dd in UTC (no DateFormatter, so the output is locale independent).
+    static func isoDate(_ d: Date) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
     static func requestText(_ s: SpeedLimitStatus, now: Date) -> String {
+        if case .bundled = s.dataSource, s.requestOutcome == nil, !s.requestInFlight {
+            return "not needed (built-in data)"
+        }
         var parts: [String] = []
         if s.requestInFlight { parts.append("in flight") }
         if let o = s.requestOutcome {

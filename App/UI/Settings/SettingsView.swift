@@ -65,7 +65,7 @@ struct SettingsView: View {
                     }
                     .disabled(!model.settings.speedLimitWarningEnabled)
                 } header: { Text("Speed limit warning") } footer: {
-                    Text("Speed limits come from OpenStreetMap and may be missing or wrong. Verify with road signs.")
+                    Text("Speed limits come from OpenStreetMap and may be missing or wrong. Verify with road signs.\nSpeed limits © OpenStreetMap contributors (ODbL).")
                 }
                 Section("Vehicle") {
                     NavigationLink { EngineProfileView() } label: {
@@ -77,7 +77,9 @@ struct SettingsView: View {
                 Section("About") {
                     LabeledContent("App", value: "PATROL HUD")
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ReadingFormatter.placeholder)
-                    Text("Read-only OBD-II. Nothing is written to the car. No accounts or analytics. The only network use is the optional speed limit lookup.")
+                    Text("Read-only OBD-II. Nothing is written to the car. No accounts or analytics. UAE speed limits are built in; the only network use is the optional speed limit lookup outside that data.")
+                        .font(.footnote).foregroundStyle(palette.textSecondary)
+                    Text("Speed limits © OpenStreetMap contributors (ODbL).")
                         .font(.footnote).foregroundStyle(palette.textSecondary)
                 }
             }

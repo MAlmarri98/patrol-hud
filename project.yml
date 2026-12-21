@@ -32,6 +32,10 @@ targets:
           - "**/*.entitlements"
           - Info.plist
           - PatrolHUD-Info.plist
+          - "Resources/SpeedLimits/**"
+      # Built-in UAE speed limits (OpenStreetMap, ODbL), explicitly a bundled resource, never compiled.
+      - path: App/Resources/SpeedLimits
+        buildPhase: resources
       - path: Shared
     dependencies:
       - package: PatrolCore

@@ -227,7 +227,7 @@ import VehicleState
 
     // MARK: Overpass
 
-    /// Disk cache (Application Support) first, then Overpass with server failover. Each request has an 8 s
+    /// Built-in UAE data first, then the disk cache (Application Support), then Overpass with server failover. Each request has an 8 s
     /// timeout; only a bounding box is sent, with the generic User-Agent "PatrolHUD/1.0".
     private static func makeLookup() -> RoadLookup {
         let config = URLSessionConfiguration.ephemeral
@@ -258,7 +258,10 @@ import VehicleState
         if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             dir = base.appendingPathComponent("SpeedLimitRoads", isDirectory: true)
         }
-        return RoadLookup(client: client, cache: dir.map { RoadTileCache(directory: $0) })
+        // Built-in UAE data (OpenStreetMap, ODbL): memory-mapped, tiles are decoded on demand.
+        let bundled = Bundle.main.url(forResource: "uae-speedlimits", withExtension: "bin")
+            .flatMap { BundledSpeedLimitData(url: $0) }
+        return RoadLookup(client: client, cache: dir.map { RoadTileCache(directory: $0) }, bundled: bundled)
     }
 
     private func fetchIfAllowed(around point: GeoPoint) {

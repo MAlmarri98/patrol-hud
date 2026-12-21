@@ -1,9 +1,12 @@
-// RoadLookup.swift. Disk cache first, then the failover Overpass client (Foundation only).
+// RoadLookup.swift. Built-in UAE data first, then the disk cache, then the failover Overpass client
+// (Foundation only).
 import Foundation
 
 public enum SpeedLimitDataSource: Sendable, Equatable {
     case network(host: String)
     case disk(fetchedAt: Date)
+    /// Built-in UAE data (OpenStreetMap extract of `dataDate`); no network involved.
+    case bundled(dataDate: Date)
 }
 
 public struct RoadLookupResult: Sendable {
@@ -21,12 +24,24 @@ public struct RoadLookupResult: Sendable {
 public struct RoadLookup: Sendable {
     public let client: OverpassClient
     public let cache: RoadTileCache?
+    public let bundled: BundledSpeedLimitData?
 
-    public init(client: OverpassClient, cache: RoadTileCache?) { self.client = client; self.cache = cache }
+    public init(client: OverpassClient, cache: RoadTileCache?, bundled: BundledSpeedLimitData? = nil) {
+        self.client = client; self.cache = cache; self.bundled = bundled
+    }
 
     public func load(around point: GeoPoint, radiusMeters: Double) async -> RoadLookupResult {
         let tiles = RoadTileCache.tiles(for: OverpassCodec.bbox(around: point, radiusMeters: radiusMeters))
         let box = RoadTileCache.box(of: tiles)
+        // 1. Built-in data. Used only when it yields a limit here (exact match or nearby main road);
+        //    otherwise (outside the UAE data, or a road without a numeric maxspeed) fall through.
+        if let bundled {
+            let ways = bundled.ways(in: tiles)
+            if SpeedLimitResolver.resolve(ways: ways, at: point, courseDegrees: nil) != nil {
+                return RoadLookupResult(kind: .roads(ways, box: box, source: .bundled(dataDate: bundled.dataDate)),
+                                        errors: [], nextRetry: nil)
+            }
+        }
         if let hit = cache?.load(tiles: tiles) {
             return RoadLookupResult(kind: .roads(hit.ways, box: box, source: .disk(fetchedAt: hit.oldestFetch)),
                                     errors: [], nextRetry: nil)
