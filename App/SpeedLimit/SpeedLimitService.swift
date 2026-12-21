@@ -32,6 +32,9 @@ import VehicleState
     @ObservationIgnored private var requestDate: Date?
     @ObservationIgnored private var requestOutcome: OverpassOutcome?
     @ObservationIgnored private var cachedAreaMeters: Double?
+    @ObservationIgnored private var dataSource: SpeedLimitDataSource?
+    @ObservationIgnored private var serverErrors: [OverpassServerError] = []
+    @ObservationIgnored private var retryAfter: Date?
     @ObservationIgnored private var nearest: SpeedLimitNearestRoad?
     @ObservationIgnored private var permission: SpeedLimitPermission = .notAsked
 
@@ -40,12 +43,11 @@ import VehicleState
     @ObservationIgnored private var running = false
     @ObservationIgnored private var lastLocation: GeoPoint?
     @ObservationIgnored private var cache = SpeedLimitAreaCache()
-    @ObservationIgnored private var throttle = RequestThrottle()
+    @ObservationIgnored private let lookup = SpeedLimitService.makeLookup()
     @ObservationIgnored private var alert = SpeedLimitAlert(requiredConsecutive: 3)
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private var askedForAuthorization = false
 
-    private static let endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
     private static let areaRadiusMeters = 500.0
 
     // MARK: Activation
@@ -101,7 +103,9 @@ import VehicleState
         n.requestDate = requestDate
         n.requestOutcome = requestOutcome
         n.requestInFlight = fetchTask != nil
-        n.nextRetryDate = throttle.nextAllowed
+        n.nextRetryDate = retryAfter
+        n.dataSource = dataSource
+        n.serverErrors = serverErrors
         n.cachedAreaMeters = cachedAreaMeters
         n.nearest = nearest
         n.limitKmh = limitKmh
@@ -223,60 +227,70 @@ import VehicleState
 
     // MARK: Overpass
 
-    private func fetchIfAllowed(around point: GeoPoint) {
-        guard fetchTask == nil, throttle.canRequest(now: .now) else { return }
-        let box = OverpassCodec.bbox(around: point, radiusMeters: Self.areaRadiusMeters)
-        let body = OverpassCodec.queryBody(minLat: box.minLat, minLon: box.minLon, maxLat: box.maxLat, maxLon: box.maxLon)
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("PatrolHUD/1.0", forHTTPHeaderField: "User-Agent")
-        request.httpBody = Data(body.utf8)
+    /// Disk cache (Application Support) first, then Overpass with server failover. Each request has an 8 s
+    /// timeout; only a bounding box is sent, with the generic User-Agent "PatrolHUD/1.0".
+    private static func makeLookup() -> RoadLookup {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 8
         config.httpCookieStorage = nil
         let session = URLSession(configuration: config)
-        fetchTask = Task { [weak self] in
-            var ways: [SpeedLimitWay]?
-            var failure: OverpassOutcome?
+        let client = OverpassClient { server, body in
+            var request = URLRequest(url: server, timeoutInterval: 8)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.setValue("PatrolHUD/1.0", forHTTPHeaderField: "User-Agent")
+            request.httpBody = body
             do {
                 let (data, response) = try await session.data(for: request)
-                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    ways = OverpassCodec.parseWays(data)
-                } else if let http = response as? HTTPURLResponse {
-                    failure = .http(http.statusCode)
-                } else {
-                    failure = .failed("no HTTP response")
-                }
+                guard let http = response as? HTTPURLResponse else { throw OverpassFetchError.failed("no HTTP response") }
+                return (data, http.statusCode)
             } catch let error as URLError {
                 switch error.code {
-                case .timedOut: failure = .timeout
+                case .timedOut: throw OverpassFetchError.timeout
                 case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-                    failure = .offline
-                default: failure = .failed("URLError \(error.code.rawValue)")
+                    throw OverpassFetchError.offline
+                default: throw OverpassFetchError.failed("URLError \(error.code.rawValue)")
                 }
-            } catch {
-                failure = .failed("error")
             }
-            session.finishTasksAndInvalidate()
+        }
+        var dir: URL?
+        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            dir = base.appendingPathComponent("SpeedLimitRoads", isDirectory: true)
+        }
+        return RoadLookup(client: client, cache: dir.map { RoadTileCache(directory: $0) })
+    }
+
+    private func fetchIfAllowed(around point: GeoPoint) {
+        guard fetchTask == nil, Date.now >= (retryAfter ?? .distantPast) else { return }
+        let lookup = self.lookup
+        fetchTask = Task { [weak self] in
+            let result = await lookup.load(around: point, radiusMeters: Self.areaRadiusMeters)
             guard !Task.isCancelled else { return }
-            self?.fetchFinished(ways: ways, failure: failure, box: box)
+            self?.fetchFinished(result)
         }
     }
 
-    private func fetchFinished(ways: [SpeedLimitWay]?, failure: OverpassOutcome?, box: (minLat: Double, minLon: Double, maxLat: Double, maxLon: Double)) {
+    private func fetchFinished(_ result: RoadLookupResult) {
         fetchTask = nil
-        requestDate = .now
-        if let ways {
-            requestOutcome = .ok(roads: ways.count)
+        serverErrors = result.errors
+        retryAfter = result.nextRetry
+        switch result.kind {
+        case .roads(let ways, let box, let source):
+            dataSource = source
+            if case .network = source {
+                requestDate = .now
+                requestOutcome = .ok(roads: ways.count)
+            }
             cachedAreaMeters = (box.maxLat - box.minLat) * 111_320.0
-            throttle.recordSuccess(now: .now)
             cache.store(ways: ways, bbox: box)
             recompute()
-        } else {
-            requestOutcome = failure ?? .failed("unknown")
-            throttle.recordFailure(now: .now)
+        case .failed(let outcome):
+            requestDate = .now
+            requestOutcome = outcome
             setResult(nil)
+        case .throttled:
+            break
         }
         evaluate()
     }

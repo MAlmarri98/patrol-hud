@@ -22,6 +22,19 @@ public enum OverpassOutcome: Sendable, Equatable {
     case timeout
     case offline
     case failed(String)
+    /// 2xx answer that was not valid Overpass JSON (error page, runtime error remark).
+    case invalidResponse
+
+    public var text: String {
+        switch self {
+        case .ok(let n): return "OK, \(n) roads"
+        case .http(let c): return "HTTP \(c)"
+        case .timeout: return "timeout"
+        case .offline: return "offline"
+        case .failed(let m): return "failed (\(m))"
+        case .invalidResponse: return "invalid response"
+        }
+    }
 }
 
 public struct SpeedLimitNearestRoad: Sendable, Equatable {
@@ -51,6 +64,8 @@ public struct SpeedLimitStatus: Sendable, Equatable {
     public var requestInFlight = false
     public var nextRetryDate: Date?
     public var cachedAreaMeters: Double?
+    public var dataSource: SpeedLimitDataSource?
+    public var serverErrors: [OverpassServerError] = []
     public var nearest: SpeedLimitNearestRoad?
     public var limitKmh: Double?
     public var limitIsApproximate = false
@@ -84,6 +99,15 @@ public enum SpeedLimitStatusFormatter {
             out.append(("Last GPS fix", "none"))
         }
         out.append(("Overpass request", requestText(s, now: now)))
+        if let src = s.dataSource {
+            switch src {
+            case .network(let host): out.append(("Road data source", "Overpass server \(host)"))
+            case .disk(let d):
+                let days = Int(max(0, now.timeIntervalSince(d)) / 86_400)
+                out.append(("Road data source", "disk cache, \(days) \(days == 1 ? "day" : "days") old"))
+            }
+        }
+        for e in s.serverErrors { out.append(("Server \(e.host)", e.message)) }
         out.append(("Cached area", s.cachedAreaMeters.map { String(format: "%.0f m across", $0) } ?? "none"))
         if let n = s.nearest {
             let label = n.name ?? n.highway ?? "unnamed road"
@@ -112,13 +136,7 @@ public enum SpeedLimitStatusFormatter {
         var parts: [String] = []
         if s.requestInFlight { parts.append("in flight") }
         if let o = s.requestOutcome {
-            switch o {
-            case .ok(let n): parts.append("OK, \(n) roads")
-            case .http(let c): parts.append("HTTP \(c)")
-            case .timeout: parts.append("timeout")
-            case .offline: parts.append("offline")
-            case .failed(let m): parts.append("failed (\(m))")
-            }
+            parts.append(o.text)
             if let d = s.requestDate { parts.append("\(Int(max(0, now.timeIntervalSince(d)))) s ago") }
         } else if !s.requestInFlight {
             parts.append("none yet")

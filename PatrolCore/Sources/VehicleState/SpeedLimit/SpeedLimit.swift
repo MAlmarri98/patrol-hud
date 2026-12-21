@@ -7,7 +7,7 @@ public struct GeoPoint: Sendable, Equatable, Codable {
     public init(lat: Double, lon: Double) { self.lat = lat; self.lon = lon }
 }
 
-public struct SpeedLimitWay: Sendable, Equatable {
+public struct SpeedLimitWay: Sendable, Equatable, Codable {
     public var id: Int64
     public var maxspeedKmh: Double?
     public var geometry: [GeoPoint]
@@ -47,6 +47,22 @@ public enum OverpassCodec {
         allowed.insert(charactersIn: "-._~")
         return "data=" + (q.addingPercentEncoding(withAllowedCharacters: allowed) ?? q)
     }
+
+    /// Why `data` is not a usable Overpass answer (HTML/XHTML error page, "runtime error" remark, missing
+    /// "elements"), or nil when it is valid. Servers often answer such failures with HTTP 200.
+    public static func validationFailure(_ data: Data) -> String? {
+        guard !data.isEmpty else { return "empty body" }
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return "not JSON"
+        }
+        if let remark = obj["remark"] as? String, remark.lowercased().contains("runtime error") {
+            return "runtime error"
+        }
+        guard obj["elements"] is [Any] else { return "no elements" }
+        return nil
+    }
+
+    public static func validate(_ data: Data) -> Bool { validationFailure(data) == nil }
 
     public static func parseWays(_ data: Data) -> [SpeedLimitWay] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
