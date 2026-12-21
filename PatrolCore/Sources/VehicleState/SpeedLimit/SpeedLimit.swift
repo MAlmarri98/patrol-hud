@@ -129,11 +129,16 @@ public enum SpeedLimitResolver {
     /// Limits below this are never shown; the nearest main road with a limit >= this is used instead.
     public static let minimumDisplayedKmh = 60.0
 
+    /// Search radius for the approximate nearest-main-road fallback.
+    public static let fallbackRadiusMeters = 300.0
+    /// Area-cache margin: must exceed `fallbackRadiusMeters` so the fallback never reads past the loaded area.
+    public static let areaCacheMarginMeters = fallbackRadiusMeters + 10
+
     /// Exact match (<= `maxDistanceMeters`, any road with a numeric limit >= `minimumDisplayedKmh`); otherwise the
     /// nearest MAIN road with a limit >= `minimumDisplayedKmh` within `fallbackDistanceMeters`, flagged approximate.
     public static func resolve(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
                                maxDistanceMeters: Double = 30,
-                               fallbackDistanceMeters: Double = 150) -> SpeedLimitResult? {
+                               fallbackDistanceMeters: Double = SpeedLimitResolver.fallbackRadiusMeters) -> SpeedLimitResult? {
         resolution(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters,
                    fallbackDistanceMeters: fallbackDistanceMeters).result
     }
@@ -141,7 +146,7 @@ public enum SpeedLimitResolver {
     /// Like `resolve`, but also reports the matched road that was ignored because its limit is below the minimum.
     public static func resolution(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
                                   maxDistanceMeters: Double = 30,
-                                  fallbackDistanceMeters: Double = 150) -> SpeedLimitResolution {
+                                  fallbackDistanceMeters: Double = SpeedLimitResolver.fallbackRadiusMeters) -> SpeedLimitResolution {
         var ignored: SpeedLimitIgnoredRoad?
         if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters, mainOnly: false) {
             if h.limit >= minimumDisplayedKmh {
@@ -255,7 +260,7 @@ public struct SpeedLimitAreaCache: Sendable {
     public var covered: Box?
     public init() {}
 
-    public func covers(_ p: GeoPoint, marginMeters: Double = 160) -> Bool {
+    public func covers(_ p: GeoPoint, marginMeters: Double = SpeedLimitResolver.areaCacheMarginMeters) -> Bool {
         guard let c = covered else { return false }
         let dLat = marginMeters / 111_320.0
         let dLon = marginMeters / (111_320.0 * max(cos(p.lat * .pi / 180), 0.01))

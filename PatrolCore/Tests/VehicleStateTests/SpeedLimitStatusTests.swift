@@ -79,7 +79,7 @@ import Testing
     }
 
     @Test func nothingBeyondFallbackDistance() {
-        let ways = [way(1, east: 200, limit: 100, highway: "motorway")]
+        let ways = [way(1, east: 350, limit: 100, highway: "motorway")]
         #expect(SpeedLimitResolver.resolve(ways: ways, at: origin, courseDegrees: nil) == nil)
     }
 
@@ -105,6 +105,16 @@ import Testing
         #expect(res.result == nil)
         #expect(res.ignored?.limitKmh == 40)
         #expect(SpeedLimitResolver.resolve(ways: ways, at: origin, courseDegrees: nil) == nil)
+    }
+
+    @Test func lowLimitReplacedByMainRoad225mAway() {
+        let ways = [way(1, east: 10, limit: 40, highway: "residential"),
+                    way(2, east: 225, limit: 70, highway: "primary")]
+        let r = SpeedLimitResolver.resolve(ways: ways, at: origin, courseDegrees: nil)
+        #expect(r?.limitKmh == 70)
+        #expect(r?.isApproximate == true)
+        #expect(SpeedLimitResolver.fallbackRadiusMeters == 300)
+        #expect(SpeedLimitResolver.areaCacheMarginMeters > SpeedLimitResolver.fallbackRadiusMeters)
     }
 
     @Test func sixtyAndEightyUsedDirectly() {

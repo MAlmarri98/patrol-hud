@@ -193,7 +193,7 @@ import VehicleState
         lastLocation = point
         gpsSpeedKmh = speedMps >= 0 ? speedMps * 3.6 : nil
         courseDegrees = course >= 0 ? course : nil
-        if cache.covers(point, marginMeters: 160) {
+        if cache.covers(point, marginMeters: SpeedLimitResolver.areaCacheMarginMeters) {
             recompute()
         } else {
             fetchIfAllowed(around: point)
