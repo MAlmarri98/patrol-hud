@@ -12,6 +12,7 @@ import VehicleState
     /// True when the limit comes from the nearest main road beyond the exact-match distance.
     private(set) var limitIsApproximate = false
     @ObservationIgnored private var limitResult: SpeedLimitResult?
+    @ObservationIgnored private var ignoredRoad: SpeedLimitIgnoredRoad?
     private(set) var gpsSpeedKmh: Double?
     private(set) var courseDegrees: Double?
     /// True once the debounced alert says the speed is over limit + tolerance.
@@ -111,6 +112,7 @@ import VehicleState
         n.limitKmh = limitKmh
         n.limitIsApproximate = limitIsApproximate
         n.limitWayName = limitResult?.wayName
+        n.ignoredRoad = ignoredRoad
         n.limitDistanceMeters = limitResult?.distanceMeters
         n.speedKmh = vehicleSpeedKmh ?? gpsSpeedKmh
         n.speedSource = vehicleSpeedKmh != nil ? "vehicle" : (gpsSpeedKmh != nil ? "GPS" : nil)
@@ -207,11 +209,14 @@ import VehicleState
         } else {
             nearest = nil
         }
-        setResult(SpeedLimitResolver.resolve(ways: cache.ways, at: p, courseDegrees: courseDegrees))
+        let res = SpeedLimitResolver.resolution(ways: cache.ways, at: p, courseDegrees: courseDegrees)
+        setResult(res.result)
+        ignoredRoad = res.ignored
     }
 
     private func setResult(_ r: SpeedLimitResult?) {
         limitResult = r
+        ignoredRoad = nil
         if limitKmh != r?.limitKmh { limitKmh = r?.limitKmh }
         let approx = r?.isApproximate ?? false
         if limitIsApproximate != approx { limitIsApproximate = approx }

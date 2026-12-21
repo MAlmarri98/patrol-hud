@@ -5,8 +5,8 @@ import PIDDecoding
 import VehicleState
 
 struct CompactHeroHeader: View {
-    /// Collapse progress 0...1 from the dashboard scroll offset.
-    var progress: Double
+    /// Binary visibility (hysteresis decided upstream). Shown = fully opaque, fixed position.
+    var shown: Bool
     var onSelect: (MetricKey) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
@@ -22,11 +22,11 @@ struct CompactHeroHeader: View {
         let rpmText = ReadingFormatter.string(rpm, decimals: 0)
         let maxRPM = model.settings.engine.gaugeMaxRPM
         let rpmFraction: Double = rpm.status == .fresh ? min(max((rpm.value ?? 0) / maxRPM, 0), 1) : 0
-        // Header appears over the second half of the collapse.
-        let reveal = min(max((progress - 0.45) / 0.55, 0), 1)
+        // Not scroll-linked: either fully shown or fully hidden, so it never rests mid-fade.
+        let reveal: Double = shown ? 1 : 0
         let tint = level.color(palette)
         let scale: CGFloat = reduceMotion ? 1 : CGFloat(0.94 + 0.06 * reveal)
-        let lift: CGFloat = reduceMotion ? 0 : CGFloat(-10 * (1 - reveal))
+        let lift: CGFloat = 0
         let blur: CGFloat = reduceMotion ? 0 : CGFloat(4 * (1 - reveal))
 
         VStack(spacing: 6) {

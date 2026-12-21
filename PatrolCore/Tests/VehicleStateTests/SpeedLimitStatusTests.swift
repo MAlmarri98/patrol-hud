@@ -56,9 +56,9 @@ import Testing
     }
 
     @Test func exactMatchWinsOverFallback() {
-        let ways = [way(1, east: 10, limit: 40, highway: "residential"), way(2, east: 60, limit: 100, highway: "primary")]
+        let ways = [way(1, east: 10, limit: 80, highway: "residential"), way(2, east: 60, limit: 100, highway: "primary")]
         let r = SpeedLimitResolver.resolve(ways: ways, at: origin, courseDegrees: nil)
-        #expect(r?.limitKmh == 40)
+        #expect(r?.limitKmh == 80)
         #expect(r?.isApproximate == false)
     }
 
@@ -86,6 +86,42 @@ import Testing
     @Test func oldLimitUnchangedForFallbackRoads() {
         let ways = [way(1, east: 60, limit: 70, highway: "primary")]
         #expect(SpeedLimitResolver.limit(ways: ways, at: origin, courseDegrees: nil) == nil)
+    }
+
+    @Test func lowLimitReplacedByNearbyMainRoad() {
+        let ways = [way(1, east: 10, limit: 40, highway: "residential", name: "Side St"),
+                    way(2, east: 100, limit: 70, highway: "primary", name: "Main")]
+        let res = SpeedLimitResolver.resolution(ways: ways, at: origin, courseDegrees: nil)
+        #expect(res.result?.limitKmh == 70)
+        #expect(res.result?.isApproximate == true)
+        #expect(res.ignored?.name == "Side St")
+        #expect(res.ignored?.limitKmh == 40)
+    }
+
+    @Test func lowLimitWithoutMainRoadShowsNothing() {
+        let ways = [way(1, east: 10, limit: 40, highway: "residential", name: "Side St"),
+                    way(2, east: 100, limit: 50, highway: "primary")]
+        let res = SpeedLimitResolver.resolution(ways: ways, at: origin, courseDegrees: nil)
+        #expect(res.result == nil)
+        #expect(res.ignored?.limitKmh == 40)
+        #expect(SpeedLimitResolver.resolve(ways: ways, at: origin, courseDegrees: nil) == nil)
+    }
+
+    @Test func sixtyAndEightyUsedDirectly() {
+        for lim in [60.0, 80.0] {
+            let r = SpeedLimitResolver.resolve(ways: [way(1, east: 10, limit: lim, highway: "residential")],
+                                               at: origin, courseDegrees: nil)
+            #expect(r?.limitKmh == lim)
+            #expect(r?.isApproximate == false)
+        }
+    }
+
+    @Test func formatterShowsIgnoredRoad() {
+        var s = SpeedLimitStatus()
+        s.ignoredRoad = SpeedLimitIgnoredRoad(name: "Side St", limitKmh: 40, distanceMeters: 10)
+        let text = SpeedLimitStatusFormatter.copyText(s)
+        #expect(text.contains("Ignored road: Side St 40 km/h ignored (<60)"))
+        #expect(text.contains("Current limit: none (no main road in range)"))
     }
 
     @Test func formatterShowsApproximateLine() {

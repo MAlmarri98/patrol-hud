@@ -71,6 +71,7 @@ public struct SpeedLimitStatus: Sendable, Equatable {
     public var limitIsApproximate = false
     public var limitWayName: String?
     public var limitDistanceMeters: Double?
+    public var ignoredRoad: SpeedLimitIgnoredRoad?
     public var speedKmh: Double?
     public var speedSource: String?
     public var isOver = false
@@ -119,7 +120,11 @@ public enum SpeedLimitStatusFormatter {
             out.append(("Nearest road", "none in cache (roads without a maxspeed tag are not fetched)"))
         }
         out.append(("Speed used", s.speedKmh.map { String(format: "%.0f km/h", $0) + (s.speedSource.map { " (\($0))" } ?? "") } ?? "unknown"))
-        out.append(("Current limit", s.limitKmh.map { String(format: "%.0f km/h", $0) } ?? "unknown"))
+        if let ig = s.ignoredRoad {
+            let name = ig.name ?? "unnamed road"
+            out.append(("Ignored road", "\(name) \(Int(ig.limitKmh.rounded())) km/h ignored (<\(Int(SpeedLimitResolver.minimumDisplayedKmh)))"))
+        }
+        out.append(("Current limit", s.limitKmh.map { String(format: "%.0f km/h", $0) } ?? (s.ignoredRoad != nil ? "none (no main road in range)" : "unknown")))
         if s.limitKmh != nil, s.limitIsApproximate {
             let name = s.limitWayName ?? "unnamed road"
             let dist = s.limitDistanceMeters.map { String(format: "%.0f", $0) } ?? "?"

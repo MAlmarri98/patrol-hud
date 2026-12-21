@@ -126,22 +126,43 @@ public enum SpeedLimitResolver {
         pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters, mainOnly: false)?.limit
     }
 
-    /// Exact match (<= `maxDistanceMeters`, any road with a numeric limit); otherwise the nearest MAIN road
-    /// with a numeric limit within `fallbackDistanceMeters`, flagged approximate.
+    /// Limits below this are never shown; the nearest main road with a limit >= this is used instead.
+    public static let minimumDisplayedKmh = 60.0
+
+    /// Exact match (<= `maxDistanceMeters`, any road with a numeric limit >= `minimumDisplayedKmh`); otherwise the
+    /// nearest MAIN road with a limit >= `minimumDisplayedKmh` within `fallbackDistanceMeters`, flagged approximate.
     public static func resolve(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
                                maxDistanceMeters: Double = 30,
                                fallbackDistanceMeters: Double = 150) -> SpeedLimitResult? {
+        resolution(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters,
+                   fallbackDistanceMeters: fallbackDistanceMeters).result
+    }
+
+    /// Like `resolve`, but also reports the matched road that was ignored because its limit is below the minimum.
+    public static func resolution(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
+                                  maxDistanceMeters: Double = 30,
+                                  fallbackDistanceMeters: Double = 150) -> SpeedLimitResolution {
+        var ignored: SpeedLimitIgnoredRoad?
         if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters, mainOnly: false) {
-            return SpeedLimitResult(limitKmh: h.limit, isApproximate: false, wayName: h.way.name, distanceMeters: h.d)
+            if h.limit >= minimumDisplayedKmh {
+                return SpeedLimitResolution(result: SpeedLimitResult(limitKmh: h.limit, isApproximate: false,
+                                                                     wayName: h.way.name, distanceMeters: h.d),
+                                            ignored: nil)
+            }
+            ignored = SpeedLimitIgnoredRoad(name: h.way.name, limitKmh: h.limit, distanceMeters: h.d)
         }
-        if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: fallbackDistanceMeters, mainOnly: true) {
-            return SpeedLimitResult(limitKmh: h.limit, isApproximate: true, wayName: h.way.name, distanceMeters: h.d)
+        if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: fallbackDistanceMeters,
+                        mainOnly: true, minKmh: minimumDisplayedKmh) {
+            return SpeedLimitResolution(result: SpeedLimitResult(limitKmh: h.limit, isApproximate: true,
+                                                                 wayName: h.way.name, distanceMeters: h.d),
+                                        ignored: ignored)
         }
-        return nil
+        return SpeedLimitResolution(result: nil, ignored: ignored)
     }
 
     private static func pick(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
-                             maxDistanceMeters: Double, mainOnly: Bool) -> (limit: Double, d: Double, way: SpeedLimitWay)? {
+                             maxDistanceMeters: Double, mainOnly: Bool,
+                             minKmh: Double = 0) -> (limit: Double, d: Double, way: SpeedLimitWay)? {
         let useCourse = (courseDegrees ?? -1) >= 0
         let course = courseDegrees ?? 0
         let mPerDegLat = 111_320.0
@@ -152,7 +173,7 @@ public enum SpeedLimitResolver {
         var bestAny: (limit: Double, d: Double, way: SpeedLimitWay)?
         var bestMatch: (limit: Double, d: Double, way: SpeedLimitWay)?
         for way in ways {
-            guard let lim = way.maxspeedKmh, way.geometry.count >= 2 else { continue }
+            guard let lim = way.maxspeedKmh, lim >= minKmh, way.geometry.count >= 2 else { continue }
             if mainOnly, !(way.highway.map(mainRoadHighways.contains) ?? false) { continue }
             for i in 0..<(way.geometry.count - 1) {
                 let a = proj(way.geometry[i]), b = proj(way.geometry[i + 1])
@@ -186,6 +207,22 @@ public struct SpeedLimitResult: Sendable, Equatable {
         self.limitKmh = limitKmh; self.isApproximate = isApproximate
         self.wayName = wayName; self.distanceMeters = distanceMeters
     }
+}
+
+/// A matched road whose limit was below `SpeedLimitResolver.minimumDisplayedKmh` and therefore not shown.
+public struct SpeedLimitIgnoredRoad: Sendable, Equatable {
+    public var name: String?
+    public var limitKmh: Double
+    public var distanceMeters: Double
+    public init(name: String?, limitKmh: Double, distanceMeters: Double) {
+        self.name = name; self.limitKmh = limitKmh; self.distanceMeters = distanceMeters
+    }
+}
+
+public struct SpeedLimitResolution: Sendable, Equatable {
+    public var result: SpeedLimitResult?
+    public var ignored: SpeedLimitIgnoredRoad?
+    public init(result: SpeedLimitResult?, ignored: SpeedLimitIgnoredRoad?) { self.result = result; self.ignored = ignored }
 }
 
 public struct SpeedLimitAlert: Sendable, Equatable {

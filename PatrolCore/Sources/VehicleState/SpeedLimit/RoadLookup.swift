@@ -33,11 +33,12 @@ public struct RoadLookup: Sendable {
     public func load(around point: GeoPoint, radiusMeters: Double) async -> RoadLookupResult {
         let tiles = RoadTileCache.tiles(for: OverpassCodec.bbox(around: point, radiusMeters: radiusMeters))
         let box = RoadTileCache.box(of: tiles)
-        // 1. Built-in data. Used only when it yields a limit here (exact match or nearby main road);
+        // 1. Built-in data. Used only when it yields a limit here (exact match, nearby main road, or a road whose low limit is ignored);
         //    otherwise (outside the UAE data, or a road without a numeric maxspeed) fall through.
         if let bundled {
             let ways = bundled.ways(in: tiles)
-            if SpeedLimitResolver.resolve(ways: ways, at: point, courseDegrees: nil) != nil {
+            let r = SpeedLimitResolver.resolution(ways: ways, at: point, courseDegrees: nil)
+            if r.result != nil || r.ignored != nil {
                 return RoadLookupResult(kind: .roads(ways, box: box, source: .bundled(dataDate: bundled.dataDate)),
                                         errors: [], nextRetry: nil)
             }

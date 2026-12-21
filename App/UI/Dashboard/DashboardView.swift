@@ -17,6 +17,10 @@ struct DashboardView: View {
     @State private var heroDidLongPress = false
     /// 0 = hero gauge fully visible, 1 = hero scrolled away and the compact header is shown.
     @State private var collapse: Double = 0
+    /// Compact header shown (binary, with hysteresis) so it never rests mid-fade.
+    @State private var headerShown = false
+    /// Lowest scroll offset observed (content top). Nil until the first geometry report.
+    @State private var scrollBaseline: Double?
 
     var body: some View {
         let settings = model.settings
@@ -29,7 +33,7 @@ struct DashboardView: View {
             let contentWidth = max(geo.size.width - margin * 2, 1)
             let wideLandscape = landscape && geo.size.width >= 640
             let heroSize = wideLandscape ? landscapeHero(geo.size) : portraitHero(geo.size, contentWidth: contentWidth)
-            let collapseDistance = max(Double(heroSize) * 0.6, 120)
+            let collapseDistance = HeroCollapse.distance(heroSize: Double(heroSize))
             ZStack {
                 palette.bg.ignoresSafeArea()
                     .contentShape(Rectangle())
@@ -56,16 +60,29 @@ struct DashboardView: View {
                     .scrollIndicators(.hidden)
                     // System TabView provides the bottom safe area for its bar; add a small gap after the last row.
                     .contentMargins(.bottom, 16, for: .scrollContent)
-                    .onScrollGeometryChange(for: Double.self) { g in
-                        // Quantised to 1/200 so the state only changes when the visual result would.
-                        let raw = Double(g.contentOffset.y + g.contentInsets.top) / collapseDistance
-                        return (min(max(raw, 0), 1) * 200).rounded() / 200
-                    } action: { _, newValue in
-                        collapse = newValue
+                    .onScrollGeometryChange(for: ScrollSample.self) { g in
+                        // Rounded to whole points so the state only changes when the visual result would.
+                        ScrollSample(offset: g.contentOffset.y.rounded(),
+                                     resting: (-g.contentInsets.top).rounded(),
+                                     overflows: g.contentSize.height > g.visibleRect.height + 1)
+                    } action: { _, sample in
+                        // Baseline = lowest offset ever seen (or the resting offset), so a wrong inset report
+                        // can never make the idle top look scrolled. No overflow means nothing can collapse.
+                        scrollBaseline = HeroCollapse.baseline(current: scrollBaseline, offset: sample.offset,
+                                                               restingOffset: sample.resting)
+                        let p = sample.overflows
+                            ? HeroCollapse.progress(offset: sample.offset, baseline: scrollBaseline ?? sample.resting,
+                                                    distance: collapseDistance)
+                            : 0
+                        let q = (p * 200).rounded() / 200
+                        if q != collapse { collapse = q }
+                        let shown = HeroCollapse.headerVisible(progress: p, wasVisible: headerShown)
+                        if shown != headerShown { headerShown = shown }
                     }
                     .overlay(alignment: .top) {
-                        CompactHeroHeader(progress: collapse, onSelect: select)
+                        CompactHeroHeader(shown: headerShown, onSelect: select)
                             .padding(.horizontal, margin)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: headerShown)
                     }
                     .accessibilityLabel("Dashboard gauges")
                 }
@@ -259,6 +276,19 @@ struct DashboardView: View {
         let polling = isActive && (isDemo || { if case .polling = model.sessionState { return true } else { return false } }())
         UIApplication.shared.isIdleTimerDisabled =
             visible && scenePhase == .active && model.settings.keepAwake && polling
+    }
+}
+
+/// Scroll geometry sample for the hero collapse (Equatable so the callback only fires on real change).
+private struct ScrollSample: Equatable, Sendable {
+    var offset: Double
+    var resting: Double
+    var overflows: Bool
+
+    init(offset: CGFloat, resting: CGFloat, overflows: Bool) {
+        self.offset = Double(offset)
+        self.resting = Double(resting)
+        self.overflows = overflows
     }
 }
 
