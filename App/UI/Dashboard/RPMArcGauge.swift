@@ -48,12 +48,20 @@ struct RPMArcGauge: View {
                     VStack(spacing: 0) {
                         Text(speedText)
                             .font(HUDTheme.numeral(size: speedFont))
-                            .foregroundStyle(speed.status == .fresh ? palette.textPrimary : palette.stale)
+                            .foregroundStyle(model.speedLimit.isOver ? palette.crit
+                                             : (speed.status == .fresh ? palette.textPrimary : palette.stale))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
-                        Text("km/h")
-                            .font(HUDTheme.unitFont)
-                            .foregroundStyle(palette.textSecondary)
+                        HStack(spacing: 8) {
+                            Text("km/h")
+                                .font(HUDTheme.unitFont)
+                                .foregroundStyle(palette.textSecondary)
+                            if let limit = model.speedLimit.limitKmh {
+                                SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: max(side * 0.11, 28))
+                            }
+                        }
+                        // Fixed height so the sign appearing never shifts the speed digits.
+                        .frame(height: max(side * 0.11, 28))
                         Text(rpmText == "--" ? "-- RPM" : "\(rpmText) RPM")
                             .font(HUDTheme.numeral(size: 28))
                             .foregroundStyle(rpm.status == .fresh ? palette.accent : palette.stale)

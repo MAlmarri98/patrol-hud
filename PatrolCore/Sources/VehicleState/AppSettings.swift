@@ -68,10 +68,22 @@ public struct AppSettings: Sendable, Codable, Equatable {
     /// The layout of the mode not currently active (OBD-II vs Consult II); swapped with `layout` on a mode
     /// switch by `reconcilingLayout(from:)`. nil = not set yet (older files).
     public var otherModeLayout: GaugeLayout?
+    /// Turn the speed number red when over the road's limit + tolerance. Older files: true.
+    public var speedLimitWarningEnabled: Bool
+    /// One of `speedLimitToleranceOptions`. Older files: 5.
+    public var speedLimitToleranceKmh: Int
+
+    public static let speedLimitToleranceOptions = [5, 10, 15, 20, 25]
+
+    /// Nearest valid tolerance option (ties go to the lower one).
+    public static func clampedTolerance(_ v: Int) -> Int {
+        speedLimitToleranceOptions.min { abs($0 - v) < abs($1 - v) } ?? 5
+    }
 
     public init(session: SessionSettings, alerts: AlertSettings, layout: GaugeLayout, engine: EngineProfile,
                 transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode,
-                vehicleProtocol: VehicleProtocol = .standardOBD2, otherModeLayout: GaugeLayout? = nil) {
+                vehicleProtocol: VehicleProtocol = .standardOBD2, otherModeLayout: GaugeLayout? = nil,
+                speedLimitWarningEnabled: Bool = true, speedLimitToleranceKmh: Int = 5) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -82,10 +94,13 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.nightMode = nightMode
         self.vehicleProtocol = vehicleProtocol
         self.otherModeLayout = otherModeLayout
+        self.speedLimitWarningEnabled = speedLimitWarningEnabled
+        self.speedLimitToleranceKmh = AppSettings.clampedTolerance(speedLimitToleranceKmh)
     }
 
     private enum CodingKeys: String, CodingKey {
         case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol, otherModeLayout
+        case speedLimitWarningEnabled, speedLimitToleranceKmh
     }
 
     public init(from decoder: any Decoder) throws {
@@ -100,6 +115,9 @@ public struct AppSettings: Sendable, Codable, Equatable {
         nightMode = try c.decode(NightMode.self, forKey: .nightMode)
         vehicleProtocol = try c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol) ?? .standardOBD2
         otherModeLayout = try c.decodeIfPresent(GaugeLayout.self, forKey: .otherModeLayout)
+        speedLimitWarningEnabled = try c.decodeIfPresent(Bool.self, forKey: .speedLimitWarningEnabled) ?? true
+        speedLimitToleranceKmh = AppSettings.clampedTolerance(
+            try c.decodeIfPresent(Int.self, forKey: .speedLimitToleranceKmh) ?? 5)
     }
 
     /// The single gate for the main (dashboard) session. Demo always runs (no adapter involved).

@@ -33,13 +33,18 @@ struct CompactHeroHeader: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(speedText)
                     .font(HUDTheme.numeral(size: 34))
-                    .foregroundStyle(speed.status == .fresh ? palette.textPrimary : palette.stale)
+                    .foregroundStyle(model.speedLimit.isOver ? palette.crit
+                                     : (speed.status == .fresh ? palette.textPrimary : palette.stale))
                     .lineLimit(1)
                     .fixedSize()
                 Text("km/h")
                     .font(HUDTheme.labelFont)
                     .foregroundStyle(palette.textSecondary)
                     .fixedSize()
+                if let limit = model.speedLimit.limitKmh {
+                    SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30)
+                        .fixedSize()
+                }
                 Spacer(minLength: 8)
                 Text(rpmText)
                     .font(HUDTheme.numeral(size: 26))

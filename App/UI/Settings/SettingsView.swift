@@ -55,6 +55,17 @@ struct SettingsView: View {
                     Toggle("Keep screen awake while driving", isOn: Binding(get: { model.settings.keepAwake },
                                                                             set: { var s = model.settings; s.keepAwake = $0; model.settings = s }))
                 }
+                Section {
+                    Toggle("Speed limit warning", isOn: Binding(get: { model.settings.speedLimitWarningEnabled },
+                                                                set: { var s = model.settings; s.speedLimitWarningEnabled = $0; model.settings = s }))
+                    Picker("Tolerance", selection: Binding(get: { model.settings.speedLimitToleranceKmh },
+                                                           set: { var s = model.settings; s.speedLimitToleranceKmh = $0; model.settings = s })) {
+                        ForEach(AppSettings.speedLimitToleranceOptions, id: \.self) { Text("\($0) km/h").tag($0) }
+                    }
+                    .disabled(!model.settings.speedLimitWarningEnabled)
+                } header: { Text("Speed limit warning") } footer: {
+                    Text("Speed limits come from OpenStreetMap and may be missing or wrong. Verify with road signs.")
+                }
                 Section("Vehicle") {
                     NavigationLink { EngineProfileView() } label: {
                         LabeledContent("Engine profile", value: model.settings.engine.name)
@@ -65,7 +76,7 @@ struct SettingsView: View {
                 Section("About") {
                     LabeledContent("App", value: "PATROL HUD")
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ReadingFormatter.placeholder)
-                    Text("Read-only OBD-II. Nothing is written to the car. No accounts, analytics or network use.")
+                    Text("Read-only OBD-II. Nothing is written to the car. No accounts or analytics. The only network use is the optional speed limit lookup.")
                         .font(.footnote).foregroundStyle(palette.textSecondary)
                 }
             }

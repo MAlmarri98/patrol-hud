@@ -50,6 +50,9 @@ enum MainSession: Sendable {
         return model
     }()
 
+    /// Speed limit lookup (OpenStreetMap) and over-limit flag; active only on the live dashboard.
+    let speedLimit = SpeedLimitService()
+
     private(set) var snapshot = VehicleSnapshot()
     private(set) var sessionState: SessionState = .idle
     private(set) var diagnostics = Diagnostics()
@@ -405,6 +408,10 @@ enum MainSession: Sendable {
         var snap = reducer.snapshot(now: now, alerts: alertEngine.active)
         snap.updated = now
         snapshot = snap
+        let speedReading = snap.reading(.standard(.speed))
+        speedLimit.updateVehicleSpeed(speedReading.status == .fresh ? speedReading.value : nil,
+                                      enabled: storedSettings.speedLimitWarningEnabled,
+                                      toleranceKmh: storedSettings.speedLimitToleranceKmh)
         for sink in sinks { sink.publish(snap, transitions: transitions) }
     }
 

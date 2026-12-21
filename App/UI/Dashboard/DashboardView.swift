@@ -79,10 +79,13 @@ struct DashboardView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .onAppear { visible = true; applyKeepAwake() }
-        .onDisappear { visible = false; UIApplication.shared.isIdleTimerDisabled = false }
-        .onChange(of: model.sessionState) { applyKeepAwake() }
+        .onAppear { visible = true; applyKeepAwake(); applySpeedLimit() }
+        .onDisappear { visible = false; UIApplication.shared.isIdleTimerDisabled = false; applySpeedLimit() }
+        .onChange(of: model.sessionState) { applyKeepAwake(); applySpeedLimit() }
         .onChange(of: model.settings.keepAwake) { applyKeepAwake() }
+        .onChange(of: model.settings.speedLimitWarningEnabled) { applySpeedLimit() }
+        .onChange(of: model.settings.speedLimitToleranceKmh) { applySpeedLimit() }
+        .onChange(of: scenePhase) { applySpeedLimit() }
         .onChange(of: scenePhase) { applyKeepAwake() }
     }
 
@@ -240,6 +243,15 @@ struct DashboardView: View {
         case .idle, .unavailable: false
         default: true
         }
+    }
+
+    /// Speed limit lookup runs only with a live session, the dashboard on screen, the app active and the setting on.
+    private func applySpeedLimit() {
+        model.speedLimit.setContext(
+            sessionRunning: isActive,
+            dashboardVisible: visible && scenePhase == .active,
+            enabled: model.settings.speedLimitWarningEnabled,
+            toleranceKmh: model.settings.speedLimitToleranceKmh)
     }
 
     private func applyKeepAwake() {

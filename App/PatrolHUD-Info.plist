@@ -25,6 +25,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Patrol HUD connects to your Bluetooth OBD-II (ELM327) adapter to read live engine data. It never writes to the car's computers.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Used to look up the speed limit of the road you're on</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>
