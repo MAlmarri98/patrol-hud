@@ -18,7 +18,9 @@ import ELM327
         #expect(near(v(0x1123, 95), -5))         // STFT B1 raw - 100
         #expect(near(v(0x1124, 95), -5))         // STFT B2 raw - 100
         #expect(near(v(0x1209, 868), 8.68))      // MAF g/s x0.01 (not injection)
-        #expect(near(v(0x1102, 0), 0))           // speed raw
+        #expect(near(v(0x1102, 0), 0))           // speed raw x2
+        #expect(near(v(0x1102, 30), 60))
+        #expect(near(v(0x1102, 72), 144))
     }
 
     @Test func clientPairsBatch2() {
@@ -124,7 +126,7 @@ import ELM327
         for id: UInt16 in [0x1201, 0x1101, 0x1103, 0x1204, 0x1123, 0x1124, 0x1209] {
             #expect(level(id) == .confirmed)
         }
-        #expect(level(0x1102) == .verifyOnDrive)
+        #expect(level(0x1102) == .confirmed)
         #expect(level(0x110D) == .confirmed)
         for id: UInt16 in [0x1118, 0x1119, 0x1108, 0x1110] { #expect(level(id) == .unconfirmed) }
         #expect(ConsultIICandidates.candidate(for: 0x1123).label == "Short fuel trim B1")

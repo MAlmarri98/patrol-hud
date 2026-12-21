@@ -64,7 +64,7 @@ import PIDDecoding
         #expect(v(0x1201, 0x65) == 1262.5)
         #expect(v(0x1101, 0x88) == 86)
         #expect(abs((v(0x1103, 0xAF) ?? 0) - 14.0) < 1e-9)
-        #expect(v(0x1102, 0x1A) == 26)
+        #expect(v(0x1102, 0x1A) == 52)
         #expect(v(0x110D, 66) == 825)
         #expect(v(0x1123, 100) == 0)
         #expect(abs((v(0x1119, 45) ?? 0) - 0.45) < 1e-9)
@@ -84,7 +84,7 @@ import PIDDecoding
     @Test func sectionsAndBinary() {
         func section(_ id: UInt16) -> ConsultIILiveSection { ConsultIICandidates.candidate(for: id).section }
         #expect(section(0x1201) == .confirmed)
-        #expect(section(0x1102) == .confirmed)   // verify on drive still in Confirmed
+        #expect(section(0x1102) == .confirmed)
         #expect(section(0x1209) == .confirmed)
         #expect(section(0x1118) == .unconfirmed)
         #expect(section(0x1108) == .unconfirmed)

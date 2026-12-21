@@ -242,8 +242,8 @@ public enum ConsultIICandidates {
             known(0x1148, "Highest STFT B1", "%", .confirmed) { Double($0) - 100 },             // 125 -> 25
             known(0x1150, "O2 heater duty", "%", .confirmed) { Double($0) * 10 },               // 11 -> 110
             known(0x110D, "Idle RPM setpoint", "rpm", .confirmed) { Double($0) * 12.5 },        // 66 -> 825
-            // Only 0 seen so far.
-            known(0x1102, "Vehicle speed", "km/h", .verifyOnDrive) { Double($0) },
+            // Client drive check: app read half the speedometer at raw x1, so raw x2.
+            known(0x1102, "Vehicle speed", "km/h", .confirmed) { Double($0) * 2 },               // 30 -> 60
             // Likely, not yet confirmed.
             known(0x1118, "O2 sensor 1 B1", "V", .unconfirmed) { Double($0) * 0.01 },
             known(0x1119, "O2 sensor 1 B2", "V", .unconfirmed) { Double($0) * 0.01 },
