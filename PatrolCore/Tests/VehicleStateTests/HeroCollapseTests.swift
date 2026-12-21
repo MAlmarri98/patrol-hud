@@ -62,4 +62,33 @@ import Testing
         #expect(!HeroCollapse.headerVisible(progress: .nan, wasVisible: true))
         #expect(!HeroCollapse.headerVisible(progress: .infinity, wasVisible: true))
     }
+    @Test func scrollDownThenBackToTopIsExactlyZero() {
+        var base: Double? = nil
+        for off in [-59.0, -40, 0, 150, 300, 150, 0, -59] {
+            base = HeroCollapse.baseline(current: base, offset: off, restingOffset: -59)
+        }
+        #expect(base == -59)
+        let p = HeroCollapse.progress(offset: -59, baseline: base!, distance: 240)
+        #expect(p == 0)
+        #expect(HeroCollapse.heroBlur(progress: p) == 0)
+        #expect(HeroCollapse.heroOpacity(progress: p) == 1)
+        #expect(HeroCollapse.heroScale(progress: p) == 1)
+    }
+    @Test func bounceOverscrollDoesNotSinkBaseline() {
+        var base: Double? = HeroCollapse.baseline(current: nil, offset: -59, restingOffset: -59)
+        for off in [-59.0, 100, -59, -95, -110, -80, -59] {
+            base = HeroCollapse.baseline(current: base, offset: off, restingOffset: -59)
+            #expect(base == -59)
+        }
+        #expect(HeroCollapse.progress(offset: -59, baseline: base!, distance: 240) == 0)
+        #expect(HeroCollapse.progress(offset: -110, baseline: base!, distance: 240) == 0)
+    }
+    @Test func tinyProgressSnapsToZero() {
+        #expect(HeroCollapse.progress(offset: 3, baseline: 0, distance: 240) == 0)
+        #expect(HeroCollapse.progress(offset: 24, baseline: 0, distance: 240) == 0.1)
+        #expect(HeroCollapse.heroBlur(progress: 0.01) == 0)
+        #expect(HeroCollapse.heroOpacity(progress: 0.01) == 1)
+        #expect(HeroCollapse.heroScale(progress: .nan) == 1)
+        #expect(HeroCollapse.heroBlur(progress: 1) == 6)
+    }
 }

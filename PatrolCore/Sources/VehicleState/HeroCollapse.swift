@@ -10,8 +10,20 @@ public enum HeroCollapse {
         guard offset.isFinite, baseline.isFinite, distance.isFinite, distance > 0 else { return 0 }
         let travelled = offset - baseline
         guard travelled > 0 else { return 0 }
-        return min(max(travelled / distance, 0), 1)
+        let raw = min(max(travelled / distance, 0), 1)
+        return raw < snapBelow ? 0 : raw
     }
+
+    /// Progress below this is snapped to exactly 0 so the idle top is always crisp.
+    public static let snapBelow: Double = 0.02
+
+    /// Hero visuals derived from progress only (never from the header latch). Progress 0 gives exactly
+    /// blur 0, opacity 1, scale 1.
+    public static func heroBlur(progress: Double) -> Double { clamp(progress) < snapBelow ? 0 : 6 * clamp(progress) }
+    public static func heroOpacity(progress: Double) -> Double { clamp(progress) < snapBelow ? 1 : 1 - 0.9 * clamp(progress) }
+    public static func heroScale(progress: Double) -> Double { clamp(progress) < snapBelow ? 1 : 1 - 0.14 * clamp(progress) }
+
+    private static func clamp(_ p: Double) -> Double { p.isFinite ? min(max(p, 0), 1) : 0 }
 
     /// Collapse distance from the hero size; never below `minimum`. Non-finite or non-positive size gives `minimum`.
     public static func distance(heroSize: Double, factor: Double = 0.6, minimum: Double = 120) -> Double {
@@ -19,12 +31,16 @@ public enum HeroCollapse {
         return max(heroSize * factor, minimum)
     }
 
-    /// Lowest baseline seen so far: the resting offset can only be the smallest offset observed,
-    /// so a wrong inset report can never make the idle top look scrolled.
+    /// Content-top baseline. The first report may lower it to the observed offset (guards a wrong inset
+    /// report). After that only the resting offset can lower it: overscroll / bounce offsets are ignored,
+    /// otherwise the baseline would sink below the real top and leave a stale non-zero progress at rest.
     public static func baseline(current: Double?, offset: Double, restingOffset: Double) -> Double {
         var b = restingOffset.isFinite ? restingOffset : offset
-        if let current, current.isFinite { b = min(b, current) }
-        if offset.isFinite { b = min(b, offset) }
+        if let current, current.isFinite {
+            b = min(b, current)
+        } else if offset.isFinite {
+            b = min(b, offset)
+        }
         return b
     }
 

@@ -74,7 +74,7 @@ struct DashboardView: View {
                             ? HeroCollapse.progress(offset: sample.offset, baseline: scrollBaseline ?? sample.resting,
                                                     distance: collapseDistance)
                             : 0
-                        let q = (p * 200).rounded() / 200
+                        let q = p < HeroCollapse.snapBelow ? 0 : (p * 200).rounded() / 200
                         if q != collapse { collapse = q }
                         let shown = HeroCollapse.headerVisible(progress: p, wasVisible: headerShown)
                         if shown != headerShown { headerShown = shown }
@@ -173,10 +173,10 @@ struct DashboardView: View {
     /// The compact header takes over the readout, so the clipped hero digits are never the only speed shown.
     private func collapsingHero<V: View>(_ content: V) -> some View {
         let p = collapse
-        let scale: CGFloat = reduceMotion ? 1 : CGFloat(1 - 0.14 * p)
-        let drift: CGFloat = reduceMotion ? 0 : CGFloat(20 * p)
-        let blur: CGFloat = reduceMotion ? 0 : CGFloat(6 * p)
-        let fade: Double = 1 - 0.9 * p
+        let scale: CGFloat = reduceMotion ? 1 : CGFloat(HeroCollapse.heroScale(progress: p))
+        let drift: CGFloat = (reduceMotion || p < HeroCollapse.snapBelow) ? 0 : CGFloat(20 * p)
+        let blur: CGFloat = reduceMotion ? 0 : CGFloat(HeroCollapse.heroBlur(progress: p))
+        let fade: Double = HeroCollapse.heroOpacity(progress: p)
         return content
             .scaleEffect(scale, anchor: .center)
             .offset(y: drift)
