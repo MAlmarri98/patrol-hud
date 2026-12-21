@@ -39,6 +39,8 @@ public struct MetricSpec: Sendable {
         case .maf: value = (256 * a + b) / 100
         case .timing: value = a / 2 - 64
         case .stft1, .ltft1: value = (a - 128) * 100 / 128
+        case .oilTemp: value = a - 40
+        case .boost, .baro: value = a   // raw kPa (boost is converted to bar by the reducer)
         }
         guard value.isFinite, range.contains(value) else { return nil }
         return value
@@ -70,6 +72,13 @@ public enum StandardPIDs {
                    dataBytes: 1, range: -100...99.21875, decimals: 1, pollClass: .verySlow),
         MetricSpec(id: .ltft1, pid: PID(mode: 0x01, code: 0x07), name: "LTFT B1", unit: "%",
                    dataBytes: 1, range: -100...99.21875, decimals: 1, pollClass: .verySlow),
+        MetricSpec(id: .oilTemp, pid: PID(mode: 0x01, code: 0x5C), name: "Oil Temp", unit: "°C",
+                   dataBytes: 1, range: -40...215, decimals: 0, pollClass: .slow),
+        // Boost: PID 010B returns MAP in kPa (raw). `range` is the raw kPa range; the reducer converts to bar.
+        MetricSpec(id: .boost, pid: PID(mode: 0x01, code: 0x0B), name: "Boost", unit: "bar",
+                   dataBytes: 1, range: 0...255, decimals: 2, pollClass: .medium),
+        MetricSpec(id: .baro, pid: PID(mode: 0x01, code: 0x33), name: "Barometric", unit: "kPa",
+                   dataBytes: 1, range: 0...255, decimals: 0, pollClass: .verySlow),
     ]
 
     /// Every `MetricID` has exactly one entry in `all`.

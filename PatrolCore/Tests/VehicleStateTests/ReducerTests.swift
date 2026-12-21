@@ -171,4 +171,28 @@ import ELM327
         let back = try JSONDecoder().decode(VehicleSnapshot.self, from: data)
         #expect(back == snap)
     }
+
+    @Test func boostCalculatorValues() {
+        #expect(abs(BoostCalculator.boostBar(mapKPa: 201.3, baroKPa: 101.3)! - 1.0) < 1e-9)
+        #expect(abs(BoostCalculator.boostBar(mapKPa: 150, baroKPa: nil)! - 0.487) < 1e-9)
+        #expect(abs(BoostCalculator.boostBar(mapKPa: 40, baroKPa: 100)! - -0.6) < 1e-9)
+        #expect(BoostCalculator.boostBar(mapKPa: .nan, baroKPa: 100) == nil)
+        #expect(abs(BoostCalculator.boostBar(mapKPa: 101.3, baroKPa: 0)!) < 1e-9)
+    }
+
+    @Test func boostSnapshotUsesBaroOrBaseline() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        var r = VehicleStateReducer()
+        r.apply(.state(.polling))
+        r.apply(.sample(Sample(key: .standard(.boost), value: 150, date: t0)))
+        var snap = r.snapshot(now: t0.addingTimeInterval(0.2), alerts: [])
+        #expect(abs((snap.reading(.standard(.boost)).value ?? 99) - 0.487) < 1e-9)
+        #expect(BoostCalculator.label(baro: snap.reading(.standard(.baro))) == "Boost (est.)")
+
+        r.apply(.sample(Sample(key: .standard(.baro), value: 100, date: t0)))
+        r.apply(.sample(Sample(key: .standard(.boost), value: 150, date: t0)))
+        snap = r.snapshot(now: t0.addingTimeInterval(0.2), alerts: [])
+        #expect(abs((snap.reading(.standard(.boost)).value ?? 99) - 0.5) < 1e-9)
+        #expect(BoostCalculator.label(baro: snap.reading(.standard(.baro))) == "Boost")
+    }
 }

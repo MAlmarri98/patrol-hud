@@ -25,6 +25,7 @@ struct SettingsView: View {
                                                                   set: { var s = model.settings; s.vehicleProtocol = $0; model.settings = s })) {
                         Text("Standard OBD-II").tag(VehicleProtocol.standardOBD2)
                         Text("Nissan Consult II").tag(VehicleProtocol.nissanConsultII)
+                        Text(VehicleProtocol.mercedesE63W213.displayName).tag(VehicleProtocol.mercedesE63W213)
                     }
                 } footer: {
                     Text("Consult II mode: the normal OBD-II session never starts; use Diagnostics > Nissan Consult II live.")

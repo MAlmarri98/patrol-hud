@@ -111,4 +111,16 @@ import ELM327
             #expect(p.name.contains("approx"))
         }
     }
+
+    @Test func vehicleProtocolOptionsRoundTrip() throws {
+        for p in VehicleProtocol.allCases {
+            var s = AppSettings.defaults
+            s.vehicleProtocol = p
+            let d = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+            #expect(d.vehicleProtocol == p)
+        }
+        #expect(VehicleProtocol.mercedesE63W213.displayName == "Mercedes-AMG E63 (W213)")
+        #expect(VehicleProtocol.mercedesE63W213.preferredELMProtocol == .can11_500)
+        #expect(VehicleProtocol.standardOBD2.preferredELMProtocol == nil)
+    }
 }

@@ -78,6 +78,9 @@ import VehicleState
         case .timing: return "Timing"
         case .stft1: return "Short fuel trim"
         case .ltft1: return "Long fuel trim"
+        case .oilTemp: return "Oil temperature"
+        case .boost: return "Boost"
+        case .baro: return "Barometric pressure"
         }
     }
 
@@ -85,12 +88,14 @@ import VehicleState
         guard case .standard(let id) = key else { return String(format: "%.1f", v) }
         switch id {
         case .rpm: return String(format: "%.0f rpm", v)
-        case .coolant, .intakeTemp: return String(format: "%.0f °C", v)
+        case .coolant, .intakeTemp, .oilTemp: return String(format: "%.0f °C", v)
         case .speed: return String(format: "%.0f km/h", v)
         case .voltage: return String(format: "%.1f V", v)
         case .load, .throttle, .stft1, .ltft1: return String(format: "%.0f %%", v)
         case .maf: return String(format: "%.1f g/s", v)
         case .timing: return String(format: "%.1f °", v)
+        case .boost: return String(format: "%.2f bar", v)
+        case .baro: return String(format: "%.0f kPa", v)
         }
     }
 

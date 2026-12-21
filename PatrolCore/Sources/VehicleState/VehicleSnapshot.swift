@@ -49,6 +49,8 @@ public struct VehicleStateReducer: Sendable {
     private var entries: [MetricKey: Entry] = [:]
     private var state: SessionState = .idle
     private var customPollClasses: [UUID: PollClass] = [:]
+    /// Last barometric reading (kPa); nil until PID 0133 has answered. Used to derive boost.
+    private var lastBaroKPa: Double?
 
     /// When true, `.polling` is reported as `ConnectionStatus.demo` (simulated transport).
     public var isDemo: Bool = false
@@ -79,6 +81,7 @@ public struct VehicleStateReducer: Sendable {
         case .sample(let s):
             guard s.value.isFinite else { return }
             entries[s.key] = .value(s.value, s.date)
+            if s.key == .standard(.baro) { lastBaroKPa = s.value }
         case .unsupported(let key):
             entries[key] = .unsupported
         case .state(let newState):
@@ -108,7 +111,15 @@ public struct VehicleStateReducer: Sendable {
                 readings[key] = Reading(value: nil, date: nil, status: .unsupported)
             case .invalidated(let date):
                 readings[key] = Reading(value: nil, date: date, status: .stale)
-            case .value(let v, let date):
+            case .value(let raw, let date):
+                // Boost arrives as raw MAP kPa (PID 010B); convert to bar relative to the barometric reading.
+                let v: Double
+                if key == .standard(.boost) {
+                    guard let bar = BoostCalculator.boostBar(mapKPa: raw, baroKPa: lastBaroKPa) else { continue }
+                    v = bar
+                } else {
+                    v = raw
+                }
                 if polling && (holdsLastValue || isFresh(date: date, key: key, now: now)) {
                     readings[key] = Reading(value: v, date: date, status: .fresh)
                 } else {

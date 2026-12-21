@@ -67,6 +67,9 @@ struct MetricInfo {
             case .timing: range = -10...50; zero = 0; label = "Timing"
             case .stft1: range = -25...25; zero = 0; label = "STFT"
             case .ltft1: range = -25...25; zero = 0; label = "LTFT"
+            case .oilTemp: range = 40...160; label = "Oil"
+            case .boost: range = -1...2; zero = 0; label = "Boost"
+            case .baro: range = 80...110; label = "Baro"
             }
             return MetricInfo(key: key, label: label, name: spec.name, unit: spec.unit, decimals: spec.decimals,
                               range: range, zero: zero, bands: bands, supportsCode: spec.pid.code)

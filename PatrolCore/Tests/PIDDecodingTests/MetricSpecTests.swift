@@ -240,3 +240,14 @@ struct DTCTests {
         #expect(dtcs.map(\.code) == ["P0133", "U0100"])
     }
 }
+
+@Suite struct ExtraStandardPIDTests {
+    @Test func oilBoostBaro() {
+        #expect(StandardPIDs.spec(.oilTemp).decode([0x82]) == 90)
+        #expect(StandardPIDs.spec(.boost).decode([150]) == 150)
+        #expect(StandardPIDs.spec(.baro).decode([101]) == 101)
+        #expect(StandardPIDs.spec(.oilTemp).pid.code == 0x5C)
+        #expect(StandardPIDs.spec(.boost).pid.code == 0x0B)
+        #expect(StandardPIDs.spec(.baro).pid.code == 0x33)
+    }
+}

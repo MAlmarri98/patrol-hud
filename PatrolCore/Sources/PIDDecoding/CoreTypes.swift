@@ -21,6 +21,12 @@ public struct PID: Hashable, Sendable, Codable {
 
 public enum MetricID: String, CaseIterable, Sendable, Codable {
     case rpm, coolant, speed, voltage, load, intakeTemp, throttle, maf, timing, stft1, ltft1
+    /// Engine oil temperature (standard PID 015C).
+    case oilTemp
+    /// Derived boost. Polled through PID 010B (MAP); the reducer turns MAP kPa into bar relative to `baro`.
+    case boost
+    /// Barometric pressure (PID 0133). Support metric for `boost`; not offered as a gauge.
+    case baro
 }
 
 public enum MetricKey: Hashable, Sendable, Codable {

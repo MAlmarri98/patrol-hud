@@ -182,7 +182,9 @@ enum MainSession: Sendable {
             appendLog(.info, .session, "Bluetooth session started")
         }
 
-        let s = OBDSession(transport: transport, settings: storedSettings.session)
+        var obdSettings = storedSettings.session
+        obdSettings.preferredProtocol = storedSettings.vehicleProtocol.preferredELMProtocol
+        let s = OBDSession(transport: transport, settings: obdSettings)
         active = .obd(s)
         let events = s.events
 
@@ -500,7 +502,8 @@ enum MainSession: Sendable {
             reducer.update(customPIDs: new.session.customPIDs)
         }
         if old.session != new.session, let s = session {
-            let sessionSettings = new.session
+            var sessionSettings = new.session
+            sessionSettings.preferredProtocol = new.vehicleProtocol.preferredELMProtocol
             Task { await s.update(settings: sessionSettings) }
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
@@ -520,6 +523,7 @@ enum MainSession: Sendable {
         let adapterChanged = new.transport == .bluetooth && old.adapter?.peripheralID != new.adapter?.peripheralID
         // Switching OBD-II <-> Consult II restarts the Bluetooth session with the other implementation.
         let protocolChanged = old.usesConsultSession != new.usesConsultSession
+            || (new.transport == .bluetooth && old.vehicleProtocol != new.vehicleProtocol)
         if transportChanged || adapterChanged || protocolChanged {
             if case .demo(let a) = old.transport, case .demo(let b) = new.transport, a != b, let sim = simulator {
                 Task { await sim.setScenario(b) }

@@ -517,4 +517,37 @@ struct ClearDTCGuardTests {
     @Test func runningCheckedBeforeConfirmation() {
         #expect(refusal(sample(900), confirmed: false) == .engineRunning)
     }
+
+    @Test func preferredCAN500TriedFirstThenAutoFallback() {
+        var settings = SessionSettings()
+        settings.preferredProtocol = .can11_500
+        let start = settings.initialProtocol(current: nil, rememberedForgotten: false)
+        #expect(start == .can11_500)
+        let current = Box("")
+        let r = run(remembered: start) { c in
+            if c.hasPrefix("ATSP") { current.value = c }
+            switch c {
+            case "ATZ": return .success(.text("ELM327 v1.5"))
+            case "0100": return current.value == "ATSP0" ? positive0100 : .success(.unableToConnect)
+            case "ATDPN": return .success(.text("A6"))
+            default: return ok
+            }
+        }
+        let sp = r.sent.filter { $0.hasPrefix("ATSP") }
+        #expect(sp.first == "ATSP6")
+        #expect(sp.contains("ATSP0"))
+        guard case .succeeded = r.final else { Issue.record("expected success"); return }
+    }
+
+    @Test func initialProtocolPrecedence() {
+        var s = SessionSettings()
+        #expect(s.initialProtocol(current: nil, rememberedForgotten: false) == nil)
+        s.preferredProtocol = .can11_500
+        #expect(s.initialProtocol(current: nil, rememberedForgotten: false) == .can11_500)
+        #expect(s.initialProtocol(current: nil, rememberedForgotten: true) == nil)
+        s.rememberedProtocol = .kwpFast
+        #expect(s.initialProtocol(current: nil, rememberedForgotten: false) == .kwpFast)
+        #expect(s.initialProtocol(current: .can11_250, rememberedForgotten: false) == .can11_250)
+        #expect(s.preferredProtocol == .can11_500)
+    }
 }

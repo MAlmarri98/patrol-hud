@@ -20,6 +20,13 @@ public struct GaugeLayout: Sendable, Codable, Equatable {
         left: .standard(.coolant), right: .standard(.voltage),
         strip: [.standard(.load), .standard(.throttle), .standard(.intakeTemp),
                 .standard(.maf), .standard(.timing), .standard(.stft1)])
+
+    /// First-use layout for the Mercedes-AMG E63 (W213): coolant and boost on the flanks; oil temp, load,
+    /// throttle, IAT, voltage and timing on the strip. Slots the car does not report simply show "--".
+    public static let e63Default = GaugeLayout(
+        left: .standard(.coolant), right: .standard(.boost),
+        strip: [.standard(.oilTemp), .standard(.load), .standard(.throttle), .standard(.intakeTemp),
+                .standard(.voltage), .standard(.timing)])
 }
 
 public enum TransportChoice: Sendable, Codable, Equatable {
@@ -52,6 +59,24 @@ public enum NightMode: String, Sendable, Codable {
 public enum VehicleProtocol: String, Sendable, Codable, CaseIterable {
     case standardOBD2
     case nissanConsultII
+    /// 2019 Mercedes-AMG E63 (W213). Standard OBD-II PIDs only for now; CAN 11-bit 500k is tried first.
+    case mercedesE63W213
+
+    public var displayName: String {
+        switch self {
+        case .standardOBD2: "Standard OBD-II"
+        case .nissanConsultII: "Nissan Consult II"
+        case .mercedesE63W213: "Mercedes-AMG E63 (W213)"
+        }
+    }
+
+    /// Protocol tried first on connect (ATSP<n>), before falling back to automatic detection (ATSP0).
+    public var preferredELMProtocol: OBDProtocol? {
+        switch self {
+        case .mercedesE63W213: .can11_500
+        case .standardOBD2, .nissanConsultII: nil
+        }
+    }
 }
 
 public struct AppSettings: Sendable, Codable, Equatable {
@@ -65,9 +90,9 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var nightMode: NightMode
     /// Older settings files have no value: decoded as `.standardOBD2`.
     public var vehicleProtocol: VehicleProtocol
-    /// The layout of the mode not currently active (OBD-II vs Consult II); swapped with `layout` on a mode
-    /// switch by `reconcilingLayout(from:)`. nil = not set yet (older files).
-    public var otherModeLayout: GaugeLayout?
+    /// Saved layouts of the vehicle protocols not currently active, keyed by `VehicleProtocol.rawValue`.
+    /// `layout` is the active one (see `layoutProtocol`); `reconcilingLayout(from:)` swaps them on a switch.
+    public var protocolLayouts: [String: GaugeLayout]
     /// Turn the speed number red when over the road's limit + tolerance. Older files: true.
     public var speedLimitWarningEnabled: Bool
     /// One of `speedLimitToleranceOptions`. Older files: 5.
@@ -82,7 +107,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
 
     public init(session: SessionSettings, alerts: AlertSettings, layout: GaugeLayout, engine: EngineProfile,
                 transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode,
-                vehicleProtocol: VehicleProtocol = .standardOBD2, otherModeLayout: GaugeLayout? = nil,
+                vehicleProtocol: VehicleProtocol = .standardOBD2, protocolLayouts: [String: GaugeLayout] = [:],
                 speedLimitWarningEnabled: Bool = true, speedLimitToleranceKmh: Int = 5) {
         self.session = session
         self.alerts = alerts
@@ -93,13 +118,14 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.keepAwake = keepAwake
         self.nightMode = nightMode
         self.vehicleProtocol = vehicleProtocol
-        self.otherModeLayout = otherModeLayout
+        self.protocolLayouts = protocolLayouts
         self.speedLimitWarningEnabled = speedLimitWarningEnabled
         self.speedLimitToleranceKmh = AppSettings.clampedTolerance(speedLimitToleranceKmh)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol, otherModeLayout
+        case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol
+        case protocolLayouts, otherModeLayout  // otherModeLayout: read-only (migration of older files)
         case speedLimitWarningEnabled, speedLimitToleranceKmh
     }
 
@@ -113,11 +139,42 @@ public struct AppSettings: Sendable, Codable, Equatable {
         adapter = try c.decodeIfPresent(AdapterRecord.self, forKey: .adapter)
         keepAwake = try c.decode(Bool.self, forKey: .keepAwake)
         nightMode = try c.decode(NightMode.self, forKey: .nightMode)
-        vehicleProtocol = try c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol) ?? .standardOBD2
-        otherModeLayout = try c.decodeIfPresent(GaugeLayout.self, forKey: .otherModeLayout)
+        // An unknown protocol value (newer or removed case) falls back to standard instead of failing the load.
+        vehicleProtocol = (try? c.decodeIfPresent(VehicleProtocol.self, forKey: .vehicleProtocol)) ?? .standardOBD2
+        let stored = try c.decodeIfPresent([String: GaugeLayout].self, forKey: .protocolLayouts)
+        let legacyOther = try c.decodeIfPresent(GaugeLayout.self, forKey: .otherModeLayout)
+        protocolLayouts = stored ?? [:]
         speedLimitWarningEnabled = try c.decodeIfPresent(Bool.self, forKey: .speedLimitWarningEnabled) ?? true
         speedLimitToleranceKmh = AppSettings.clampedTolerance(
             try c.decodeIfPresent(Int.self, forKey: .speedLimitToleranceKmh) ?? 5)
+        // Older files kept one "other mode" layout (OBD-II vs Consult II): file it under the opposite protocol.
+        if stored == nil, let legacyOther {
+            let key = layoutProtocol == .nissanConsultII ? VehicleProtocol.standardOBD2 : .nissanConsultII
+            protocolLayouts[key.rawValue] = legacyOther
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(session, forKey: .session)
+        try c.encode(alerts, forKey: .alerts)
+        try c.encode(layout, forKey: .layout)
+        try c.encode(engine, forKey: .engine)
+        try c.encode(transport, forKey: .transport)
+        try c.encodeIfPresent(adapter, forKey: .adapter)
+        try c.encode(keepAwake, forKey: .keepAwake)
+        try c.encode(nightMode, forKey: .nightMode)
+        try c.encode(vehicleProtocol, forKey: .vehicleProtocol)
+        try c.encode(protocolLayouts, forKey: .protocolLayouts)
+        try c.encode(speedLimitWarningEnabled, forKey: .speedLimitWarningEnabled)
+        try c.encode(speedLimitToleranceKmh, forKey: .speedLimitToleranceKmh)
+    }
+
+    /// The protocol the active `layout` belongs to. Consult only while the Consult session runs; Demo with the
+    /// Consult protocol selected shows the standard layout.
+    public var layoutProtocol: VehicleProtocol {
+        if usesConsultSession { return .nissanConsultII }
+        return vehicleProtocol == .nissanConsultII ? .standardOBD2 : vehicleProtocol
     }
 
     /// The single gate for the main (dashboard) session. Demo always runs (no adapter involved).

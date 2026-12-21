@@ -78,19 +78,26 @@ public enum LayoutRepair {
 }
 
 extension AppSettings {
-    /// Applies the layout rules after a change from `old` (nil = settings just loaded). When the main session
-    /// switches between OBD-II and Consult II, the active layout and `otherModeLayout` swap, so each mode keeps
-    /// its own layout. The active layout is then repaired for the current mode.
+    /// Applies the layout rules after a change from `old` (nil = settings just loaded). When the active layout's
+    /// protocol changes (Standard, Consult II, E63), the current layout is saved under the old protocol and the
+    /// new protocol's saved layout is loaded; a protocol used for the first time gets a default (Consult: the
+    /// repaired current layout, E63: `GaugeLayout.e63Default`, Standard: the current layout). The active layout
+    /// is then repaired for the current mode.
     public func reconcilingLayout(from old: AppSettings?) -> AppSettings {
         var s = self
-        if let old, old.usesConsultSession != usesConsultSession {
-            s.otherModeLayout = layout
-            if let other = otherModeLayout { s.layout = other }
-        } else if old == nil, usesConsultSession, otherModeLayout == nil {
-            // Loaded in Consult mode from an older file: keep the pre-repair layout for standard mode.
-            s.otherModeLayout = LayoutRepair.standardRepaired(layout)
+        let now = layoutProtocol
+        if let old, old.layoutProtocol != now {
+            s.protocolLayouts[old.layoutProtocol.rawValue] = layout
+            if let saved = s.protocolLayouts.removeValue(forKey: now.rawValue) {
+                s.layout = saved
+            } else if now == .mercedesE63W213 {
+                s.layout = .e63Default
+            }
+        } else if old == nil, now == .nissanConsultII, s.protocolLayouts[VehicleProtocol.standardOBD2.rawValue] == nil {
+            // Loaded in Consult mode with no saved standard layout: keep the pre-repair layout for standard mode.
+            s.protocolLayouts[VehicleProtocol.standardOBD2.rawValue] = LayoutRepair.standardRepaired(layout)
         }
-        s.layout = s.usesConsultSession ? ConsultLayout.repaired(s.layout) : LayoutRepair.standardRepaired(s.layout)
+        s.layout = now == .nissanConsultII ? ConsultLayout.repaired(s.layout) : LayoutRepair.standardRepaired(s.layout)
         return s
     }
 }

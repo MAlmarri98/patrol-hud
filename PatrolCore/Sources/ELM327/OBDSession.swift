@@ -404,7 +404,7 @@ public actor OBDSession {
     // MARK: Negotiation
 
     private func negotiate() async -> NegotiationResult {
-        let remembered = rememberedForgotten ? nil : (currentProtocol ?? settings.rememberedProtocol)
+        let remembered = settings.initialProtocol(current: currentProtocol, rememberedForgotten: rememberedForgotten)
         var machine = NegotiationMachine(remembered: remembered)
         var step = machine.start()
         lastATDPN = nil

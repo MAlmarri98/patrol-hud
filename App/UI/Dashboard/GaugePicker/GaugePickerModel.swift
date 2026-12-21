@@ -35,7 +35,7 @@ enum GaugePickerLogic {
 
     /// Metrics that can be placed on a flank or tile (hero metrics rpm and speed excluded).
     static var standardCandidates: [MetricKey] {
-        MetricID.allCases.filter { $0 != .rpm && $0 != .speed }.map { MetricKey.standard($0) }
+        MetricID.allCases.filter { $0 != .rpm && $0 != .speed && $0 != .baro }.map { MetricKey.standard($0) }
     }
 
     static func isSupported(_ key: MetricKey, supported: SupportedPIDs) -> Bool {

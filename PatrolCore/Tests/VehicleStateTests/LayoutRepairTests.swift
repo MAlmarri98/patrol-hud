@@ -83,14 +83,14 @@ private func consultSettings(_ layout: GaugeLayout) -> AppSettings {
         toConsult.transport = .bluetooth
         toConsult.vehicleProtocol = .nissanConsultII
         let c = toConsult.reconcilingLayout(from: before)
-        #expect(c.otherModeLayout == custom)
+        #expect(c.protocolLayouts[VehicleProtocol.standardOBD2.rawValue] == custom)
         for k in allKeys(c.layout) { #expect(ConsultLayout.isAvailable(k)) }
 
         var back = c
         back.vehicleProtocol = .standardOBD2
         let s = back.reconcilingLayout(from: c)
         #expect(s.layout == custom)
-        #expect(s.otherModeLayout == c.layout)
+        #expect(s.protocolLayouts[VehicleProtocol.nissanConsultII.rawValue] == c.layout)
 
         // Consult layout restored when switching again.
         var again = s
@@ -102,7 +102,7 @@ private func consultSettings(_ layout: GaugeLayout) -> AppSettings {
         let stale = GaugeLayout(left: legacyInjectionB1, right: .standard(.intakeTemp), strip: [.standard(.load)])
         let loaded = consultSettings(stale).reconcilingLayout(from: nil)
         for k in allKeys(loaded.layout) { #expect(ConsultLayout.isAvailable(k)) }
-        let other = loaded.otherModeLayout
+        let other = loaded.protocolLayouts[VehicleProtocol.standardOBD2.rawValue]
         #expect(other?.right == .standard(.intakeTemp))
         #expect(other?.strip == [.standard(.load)])
         #expect(other.map { ConsultIIMetrics.isConsultKey($0.left) } == false)
@@ -124,11 +124,46 @@ private func consultSettings(_ layout: GaugeLayout) -> AppSettings {
         #expect(s.reconcilingLayout(from: nil) == s)
     }
 
-    @Test func otherModeLayoutRoundTrips() throws {
+    @Test func protocolLayoutsRoundTrip() throws {
         var s = AppSettings.defaults
-        s.otherModeLayout = ConsultLayout.default
+        s.protocolLayouts[VehicleProtocol.nissanConsultII.rawValue] = ConsultLayout.default
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
         #expect(decoded == s)
-        #expect(decoded.otherModeLayout == ConsultLayout.default)
+        #expect(decoded.protocolLayouts[VehicleProtocol.nissanConsultII.rawValue] == ConsultLayout.default)
+    }
+
+    @Test func legacyOtherModeLayoutMigrates() throws {
+        var s = AppSettings.defaults
+        let data = try JSONEncoder().encode(s)
+        var obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        obj.removeValue(forKey: "protocolLayouts")
+        obj["otherModeLayout"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ConsultLayout.default))
+        let old = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: obj))
+        #expect(old.protocolLayouts[VehicleProtocol.nissanConsultII.rawValue] == ConsultLayout.default)
+        s = old
+    }
+
+    @Test func unknownProtocolFallsBackToStandard() throws {
+        let data = try JSONEncoder().encode(AppSettings.defaults)
+        var obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        obj["vehicleProtocol"] = "somethingNew"
+        let s = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: obj))
+        #expect(s.vehicleProtocol == .standardOBD2)
+    }
+
+    @Test func e63ProtocolSwitchingSwapsLayouts() throws {
+        let custom = GaugeLayout(left: .standard(.intakeTemp), right: .standard(.load), strip: [.standard(.timing)])
+        var before = AppSettings.defaults
+        before.layout = custom
+        var e63 = before
+        e63.vehicleProtocol = .mercedesE63W213
+        let r = e63.reconcilingLayout(from: before)
+        #expect(r.layout == GaugeLayout.e63Default)
+        var back = r
+        back.vehicleProtocol = .standardOBD2
+        #expect(back.reconcilingLayout(from: r).layout == custom)
+        let rt = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(r))
+        #expect(rt.vehicleProtocol == .mercedesE63W213)
+        #expect(!r.usesConsultSession)
     }
 }

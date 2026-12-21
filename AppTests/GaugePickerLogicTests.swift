@@ -66,7 +66,7 @@ struct GaugePickerLogicTests {
         #expect(s.unsupported.isEmpty)
         let availableAllEnabled = s.available.allSatisfy { $0.isSupported && $0.isToggleEnabled }
         #expect(availableAllEnabled)
-        #expect(s.available.count == 6) // 9 candidates minus 2 flanks minus 1 tile
+        #expect(s.available.count == 8) // 11 candidates (no rpm, speed, baro) minus 2 flanks minus 1 tile
     }
 
     @Test func maxSixTilesDisablesAvailableToggles() throws {
@@ -76,7 +76,7 @@ struct GaugePickerLogicTests {
         let c = try custom("c")
         let s = GaugePickerLogic.sections(supported: supported(all), customPIDs: [c], layout: full)
         #expect(s.isFull)
-        #expect(keys(s.available) == [.standard(.ltft1)])
+        #expect(keys(s.available) == [.standard(.ltft1), .standard(.oilTemp), .standard(.boost)])
         let availableAllDisabled = s.available.allSatisfy { !$0.isToggleEnabled }
         #expect(availableAllDisabled)
         let customAllDisabled = s.custom.allSatisfy { !$0.isToggleEnabled }

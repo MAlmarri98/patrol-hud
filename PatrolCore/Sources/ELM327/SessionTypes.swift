@@ -8,11 +8,30 @@ public struct SessionSettings: Sendable, Codable, Equatable {
     public var customPIDs: [CustomPID]
     public var disabledMetrics: Set<MetricID>
 
+    /// Not persisted; set by the app from the vehicle protocol. Tried first (ATSP n) only when nothing is
+    /// remembered; a failed hint falls back to the normal ATSP0 negotiation.
+    public var preferredProtocol: OBDProtocol?
+
     public init(rememberedProtocol: OBDProtocol? = nil, customPIDs: [CustomPID] = [],
-                disabledMetrics: Set<MetricID> = []) {
+                disabledMetrics: Set<MetricID> = [], preferredProtocol: OBDProtocol? = nil) {
         self.rememberedProtocol = rememberedProtocol
         self.customPIDs = customPIDs
         self.disabledMetrics = disabledMetrics
+        self.preferredProtocol = preferredProtocol
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rememberedProtocol, customPIDs, disabledMetrics
+    }
+
+    /// The protocol the first negotiation attempt starts with: the one that worked this session, else the
+    /// remembered one (unless forgotten), else the preferred hint. nil = plain ATSP0 auto.
+    public func initialProtocol(current: OBDProtocol?, rememberedForgotten: Bool) -> OBDProtocol? {
+        if rememberedForgotten { return nil }
+        if let current { return current }
+        if let r = rememberedProtocol, r != .auto { return r }
+        if let p = preferredProtocol, p != .auto { return p }
+        return rememberedProtocol
     }
 }
 
