@@ -7,7 +7,9 @@ import VehicleState
 struct DiagnosticsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showScan = false
+    @State private var shown = false
 
     var body: some View {
         let d = model.diagnostics
@@ -64,6 +66,9 @@ struct DiagnosticsView: View {
                 } header: { Text("Supported PIDs (mode 01)") }
                 .listRowBackground(palette.surface)
 
+                SpeedLimitStatusSection()
+                    .listRowBackground(palette.surface)
+
                 Section("Tools") {
                     NavigationLink("Raw console") { RawConsoleView() }
                     NavigationLink("Custom PIDs") { CustomPIDListView() }
@@ -77,6 +82,26 @@ struct DiagnosticsView: View {
             .navigationTitle("Diagnostics")
             .sheet(isPresented: $showScan) { NavigationStack { AdapterPickerView() } }
         }
+        .onAppear { shown = true; applySpeedLimit() }
+        .onDisappear { shown = false; applySpeedLimit() }
+        .onChange(of: model.sessionState) { applySpeedLimit() }
+        .onChange(of: scenePhase) { applySpeedLimit() }
+        .onChange(of: model.settings.speedLimitWarningEnabled) { applySpeedLimit() }
+        .onChange(of: model.settings.speedLimitToleranceKmh) { applySpeedLimit() }
+    }
+
+    /// Keeps the speed limit lookup running while Diagnostics is on screen during a session.
+    private func applySpeedLimit() {
+        let active: Bool
+        switch model.sessionState {
+        case .idle, .unavailable: active = false
+        default: active = true
+        }
+        model.speedLimit.setDiagnosticsVisible(
+            shown && scenePhase == .active, sessionRunning: active,
+            enabled: model.settings.speedLimitWarningEnabled,
+            toleranceKmh: model.settings.speedLimitToleranceKmh,
+            isDemo: model.settings.transport.isDemo)
     }
 
     private func row(_ k: String, _ v: String, tint: Color? = nil) -> some View {
@@ -133,6 +158,35 @@ struct DiagnosticsView: View {
 
 private extension TransportChoice {
     var isDemo: Bool { if case .demo = self { true } else { false } }
+}
+
+/// Live speed-limit status (debugging why no limit shows) with a Copy button.
+struct SpeedLimitStatusSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.hudPalette) private var palette
+
+    var body: some View {
+        let status = model.speedLimit.status
+        Section {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let lines = SpeedLimitStatusFormatter.lines(status, now: ctx.date)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(line.0).foregroundStyle(palette.textSecondary)
+                            Spacer()
+                            Text(line.1).font(HUDTheme.consoleFont).foregroundStyle(palette.textPrimary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            Button {
+                UIPasteboard.general.string = SpeedLimitStatusFormatter.copyText(status)
+            } label: { Label("Copy status", systemImage: "doc.on.doc") }
+        } header: { Text("Speed limit") }
+    }
 }
 
 struct LogView: View {

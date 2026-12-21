@@ -251,7 +251,8 @@ struct DashboardView: View {
             sessionRunning: isActive,
             dashboardVisible: visible && scenePhase == .active,
             enabled: model.settings.speedLimitWarningEnabled,
-            toleranceKmh: model.settings.speedLimitToleranceKmh)
+            toleranceKmh: model.settings.speedLimitToleranceKmh,
+            isDemo: isDemo)
     }
 
     private func applyKeepAwake() {

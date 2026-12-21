@@ -11,8 +11,14 @@ public struct SpeedLimitWay: Sendable, Equatable {
     public var id: Int64
     public var maxspeedKmh: Double?
     public var geometry: [GeoPoint]
-    public init(id: Int64, maxspeedKmh: Double?, geometry: [GeoPoint]) {
+    /// Diagnostics only: OSM `name`, `highway` and raw `maxspeed` tags.
+    public var name: String?
+    public var highway: String?
+    public var rawMaxspeed: String?
+    public init(id: Int64, maxspeedKmh: Double?, geometry: [GeoPoint],
+                name: String? = nil, highway: String? = nil, rawMaxspeed: String? = nil) {
         self.id = id; self.maxspeedKmh = maxspeedKmh; self.geometry = geometry
+        self.name = name; self.highway = highway; self.rawMaxspeed = rawMaxspeed
     }
 }
 
@@ -57,7 +63,9 @@ public enum OverpassCodec {
             guard pts.count >= 2 else { continue }
             let tags = e["tags"] as? [String: Any]
             let limit = (tags?["maxspeed"] as? String).flatMap(SpeedLimitParser.parseMaxspeed)
-            out.append(SpeedLimitWay(id: idNum.int64Value, maxspeedKmh: limit, geometry: pts))
+            out.append(SpeedLimitWay(id: idNum.int64Value, maxspeedKmh: limit, geometry: pts,
+                                     name: tags?["name"] as? String, highway: tags?["highway"] as? String,
+                                     rawMaxspeed: tags?["maxspeed"] as? String))
         }
         return out
     }
@@ -72,8 +80,52 @@ public enum OverpassCodec {
 }
 
 public enum SpeedLimitResolver {
+    /// Closest way (any, with or without a limit) to `at` and its distance in meters. Diagnostics only.
+    public static func nearest(ways: [SpeedLimitWay], at: GeoPoint) -> (way: SpeedLimitWay, distanceMeters: Double)? {
+        let mPerDegLat = 111_320.0
+        let mPerDegLon = 111_320.0 * cos(at.lat * .pi / 180)
+        func proj(_ p: GeoPoint) -> (Double, Double) { ((p.lon - at.lon) * mPerDegLon, (p.lat - at.lat) * mPerDegLat) }
+        var best: (way: SpeedLimitWay, distanceMeters: Double)?
+        for way in ways where way.geometry.count >= 2 {
+            for i in 0..<(way.geometry.count - 1) {
+                let a = proj(way.geometry[i]), b = proj(way.geometry[i + 1])
+                let dx = b.0 - a.0, dy = b.1 - a.1
+                let len2 = dx * dx + dy * dy
+                var t = len2 > 0 ? (-a.0 * dx - a.1 * dy) / len2 : 0
+                t = min(max(t, 0), 1)
+                let d = hypot(a.0 + t * dx, a.1 + t * dy)
+                if best == nil || d < best!.distanceMeters { best = (way, d) }
+            }
+        }
+        return best
+    }
+
+    public static let mainRoadHighways: Set<String> = [
+        "motorway", "trunk", "primary", "secondary",
+        "motorway_link", "trunk_link", "primary_link", "secondary_link"
+    ]
+
     public static func limit(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
                              maxDistanceMeters: Double = 30) -> Double? {
+        pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters, mainOnly: false)?.limit
+    }
+
+    /// Exact match (<= `maxDistanceMeters`, any road with a numeric limit); otherwise the nearest MAIN road
+    /// with a numeric limit within `fallbackDistanceMeters`, flagged approximate.
+    public static func resolve(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
+                               maxDistanceMeters: Double = 30,
+                               fallbackDistanceMeters: Double = 150) -> SpeedLimitResult? {
+        if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: maxDistanceMeters, mainOnly: false) {
+            return SpeedLimitResult(limitKmh: h.limit, isApproximate: false, wayName: h.way.name, distanceMeters: h.d)
+        }
+        if let h = pick(ways: ways, at: at, courseDegrees: courseDegrees, maxDistanceMeters: fallbackDistanceMeters, mainOnly: true) {
+            return SpeedLimitResult(limitKmh: h.limit, isApproximate: true, wayName: h.way.name, distanceMeters: h.d)
+        }
+        return nil
+    }
+
+    private static func pick(ways: [SpeedLimitWay], at: GeoPoint, courseDegrees: Double?,
+                             maxDistanceMeters: Double, mainOnly: Bool) -> (limit: Double, d: Double, way: SpeedLimitWay)? {
         let useCourse = (courseDegrees ?? -1) >= 0
         let course = courseDegrees ?? 0
         let mPerDegLat = 111_320.0
@@ -81,10 +133,11 @@ public enum SpeedLimitResolver {
         // Local projection: meters east (x), north (y) relative to `at`.
         func proj(_ p: GeoPoint) -> (Double, Double) { ((p.lon - at.lon) * mPerDegLon, (p.lat - at.lat) * mPerDegLat) }
 
-        var bestAny: (d: Double, limit: Double)?
-        var bestMatch: (d: Double, limit: Double)?
+        var bestAny: (limit: Double, d: Double, way: SpeedLimitWay)?
+        var bestMatch: (limit: Double, d: Double, way: SpeedLimitWay)?
         for way in ways {
             guard let lim = way.maxspeedKmh, way.geometry.count >= 2 else { continue }
+            if mainOnly, !(way.highway.map(mainRoadHighways.contains) ?? false) { continue }
             for i in 0..<(way.geometry.count - 1) {
                 let a = proj(way.geometry[i]), b = proj(way.geometry[i + 1])
                 let dx = b.0 - a.0, dy = b.1 - a.1
@@ -93,18 +146,29 @@ public enum SpeedLimitResolver {
                 t = min(max(t, 0), 1)
                 let d = hypot(a.0 + t * dx, a.1 + t * dy)
                 guard d <= maxDistanceMeters else { continue }
-                if bestAny == nil || d < bestAny!.d { bestAny = (d, lim) }
+                if bestAny == nil || d < bestAny!.d { bestAny = (lim, d, way) }
                 if useCourse, len2 > 0 {
                     var bearing = atan2(dx, dy) * 180 / .pi
                     if bearing < 0 { bearing += 360 }
                     var diff = abs(bearing - course).truncatingRemainder(dividingBy: 360)
                     if diff > 180 { diff = 360 - diff }
                     let delta = min(diff, 180 - diff) // bidirectional
-                    if delta <= 45, bestMatch == nil || d < bestMatch!.d { bestMatch = (d, lim) }
+                    if delta <= 45, bestMatch == nil || d < bestMatch!.d { bestMatch = (lim, d, way) }
                 }
             }
         }
-        return (bestMatch ?? bestAny)?.limit
+        return bestMatch ?? bestAny
+    }
+}
+
+public struct SpeedLimitResult: Sendable, Equatable {
+    public var limitKmh: Double
+    public var isApproximate: Bool
+    public var wayName: String?
+    public var distanceMeters: Double
+    public init(limitKmh: Double, isApproximate: Bool, wayName: String?, distanceMeters: Double) {
+        self.limitKmh = limitKmh; self.isApproximate = isApproximate
+        self.wayName = wayName; self.distanceMeters = distanceMeters
     }
 }
 
@@ -138,7 +202,7 @@ public struct SpeedLimitAreaCache: Sendable {
     public var covered: Box?
     public init() {}
 
-    public func covers(_ p: GeoPoint, marginMeters: Double = 100) -> Bool {
+    public func covers(_ p: GeoPoint, marginMeters: Double = 160) -> Bool {
         guard let c = covered else { return false }
         let dLat = marginMeters / 111_320.0
         let dLon = marginMeters / (111_320.0 * max(cos(p.lat * .pi / 180), 0.01))
@@ -154,7 +218,7 @@ public struct SpeedLimitAreaCache: Sendable {
 
 public struct RequestThrottle: Sendable {
     private let minInterval: TimeInterval
-    private var nextAllowed: Date?
+    public private(set) var nextAllowed: Date?
     private var failures = 0
 
     public init(minInterval: TimeInterval = 10) { self.minInterval = minInterval }

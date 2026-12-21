@@ -42,7 +42,7 @@ struct CompactHeroHeader: View {
                     .foregroundStyle(palette.textSecondary)
                     .fixedSize()
                 if let limit = model.speedLimit.limitKmh {
-                    SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30)
+                    SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30, approximate: model.speedLimit.limitIsApproximate)
                         .fixedSize()
                 }
                 Spacer(minLength: 8)

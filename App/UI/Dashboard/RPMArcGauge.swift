@@ -57,7 +57,7 @@ struct RPMArcGauge: View {
                                 .font(HUDTheme.unitFont)
                                 .foregroundStyle(palette.textSecondary)
                             if let limit = model.speedLimit.limitKmh {
-                                SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: max(side * 0.11, 28))
+                                SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: max(side * 0.11, 28), approximate: model.speedLimit.limitIsApproximate)
                             }
                         }
                         // Fixed height so the sign appearing never shifts the speed digits.
