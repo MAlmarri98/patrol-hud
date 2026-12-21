@@ -67,7 +67,31 @@ struct SettingsView: View {
                 } header: { Text("Speed limit warning") } footer: {
                     Text("Speed limits come from OpenStreetMap and may be missing or wrong. Verify with road signs.\nSpeed limits © OpenStreetMap contributors (ODbL).")
                 }
-                Section("Vehicle") {
+                Section {
+                HStack {
+                    Text("Fuel tank (L)")
+                    Spacer()
+                    TextField("125", value: Binding(get: { model.settings.fuelCalibrationLiters },
+                                                    set: { var s = model.settings; s.fuelCalibrationLiters = max($0, 1); model.settings = s }),
+                              format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                HStack {
+                    Text("Typical range (km)")
+                    Spacer()
+                    TextField("620", value: Binding(get: { model.settings.fuelCalibrationKm },
+                                                    set: { var s = model.settings; s.fuelCalibrationKm = max($0, 1); model.settings = s }),
+                              format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                Button("Reset learning", role: .destructive) { model.resetFuelLearning() }
+            } header: {
+                Text("Fuel economy calibration")
+            } footer: {
+                Text("Fuel economy is approximate. It is estimated from injector pulse width (airflow as fallback), then scaled so your long-term average matches this tank and range (after 20 km of driving). Reset learning forgets the collected data.")
+            }
+
+            Section("Vehicle") {
                     NavigationLink { EngineProfileView() } label: {
                         LabeledContent("Engine profile", value: model.settings.engine.name)
                     }

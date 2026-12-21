@@ -97,6 +97,23 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public var speedLimitWarningEnabled: Bool
     /// One of `speedLimitToleranceOptions`. Older files: 5.
     public var speedLimitToleranceKmh: Int
+    /// Fill-up used to calibrate the fuel economy estimate (default 125 L over 620 km). Older files: defaults.
+    public var fuelCalibrationLiters: Double
+    public var fuelCalibrationKm: Double
+    /// Raw (uncalibrated) MAF-derived liters and km accumulated across launches (see FuelEconomy.swift).
+    public var fuelTotals: FuelTotals
+    /// True once the one-time MAF -> HP (est.) swap of saved Consult layouts has run. Older files: false.
+    public var hpMigrationDone: Bool
+
+    /// Target L/100 km from the calibration fill-up (nil when the entries are not positive).
+    public var fuelTargetLitersPer100: Double? {
+        FuelEconomy.targetLitersPer100(liters: fuelCalibrationLiters, km: fuelCalibrationKm)
+    }
+
+    /// Current calibration factor (1.0 until enough km are accumulated).
+    public var fuelCalibrationFactor: Double {
+        FuelEconomy.calibrationFactor(totals: fuelTotals, targetLitersPer100: fuelTargetLitersPer100)
+    }
 
     public static let speedLimitToleranceOptions = [5, 10, 15, 20, 25]
 
@@ -108,7 +125,10 @@ public struct AppSettings: Sendable, Codable, Equatable {
     public init(session: SessionSettings, alerts: AlertSettings, layout: GaugeLayout, engine: EngineProfile,
                 transport: TransportChoice, adapter: AdapterRecord?, keepAwake: Bool, nightMode: NightMode,
                 vehicleProtocol: VehicleProtocol = .standardOBD2, protocolLayouts: [String: GaugeLayout] = [:],
-                speedLimitWarningEnabled: Bool = true, speedLimitToleranceKmh: Int = 5) {
+                speedLimitWarningEnabled: Bool = true, speedLimitToleranceKmh: Int = 5,
+                fuelCalibrationLiters: Double = FuelEconomy.defaultCalibrationLiters,
+                fuelCalibrationKm: Double = FuelEconomy.defaultCalibrationKm,
+                fuelTotals: FuelTotals = FuelTotals(), hpMigrationDone: Bool = false) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -121,12 +141,17 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.protocolLayouts = protocolLayouts
         self.speedLimitWarningEnabled = speedLimitWarningEnabled
         self.speedLimitToleranceKmh = AppSettings.clampedTolerance(speedLimitToleranceKmh)
+        self.fuelCalibrationLiters = fuelCalibrationLiters
+        self.fuelCalibrationKm = fuelCalibrationKm
+        self.fuelTotals = fuelTotals
+        self.hpMigrationDone = hpMigrationDone
     }
 
     private enum CodingKeys: String, CodingKey {
         case session, alerts, layout, engine, transport, adapter, keepAwake, nightMode, vehicleProtocol
         case protocolLayouts, otherModeLayout  // otherModeLayout: read-only (migration of older files)
         case speedLimitWarningEnabled, speedLimitToleranceKmh
+        case fuelCalibrationLiters, fuelCalibrationKm, fuelTotals, hpMigrationDone
     }
 
     public init(from decoder: any Decoder) throws {
@@ -147,6 +172,12 @@ public struct AppSettings: Sendable, Codable, Equatable {
         speedLimitWarningEnabled = try c.decodeIfPresent(Bool.self, forKey: .speedLimitWarningEnabled) ?? true
         speedLimitToleranceKmh = AppSettings.clampedTolerance(
             try c.decodeIfPresent(Int.self, forKey: .speedLimitToleranceKmh) ?? 5)
+        fuelCalibrationLiters = try c.decodeIfPresent(Double.self, forKey: .fuelCalibrationLiters)
+            ?? FuelEconomy.defaultCalibrationLiters
+        fuelCalibrationKm = try c.decodeIfPresent(Double.self, forKey: .fuelCalibrationKm)
+            ?? FuelEconomy.defaultCalibrationKm
+        fuelTotals = try c.decodeIfPresent(FuelTotals.self, forKey: .fuelTotals) ?? FuelTotals()
+        hpMigrationDone = try c.decodeIfPresent(Bool.self, forKey: .hpMigrationDone) ?? false
         // Older files kept one "other mode" layout (OBD-II vs Consult II): file it under the opposite protocol.
         if stored == nil, let legacyOther {
             let key = layoutProtocol == .nissanConsultII ? VehicleProtocol.standardOBD2 : .nissanConsultII
@@ -168,6 +199,10 @@ public struct AppSettings: Sendable, Codable, Equatable {
         try c.encode(protocolLayouts, forKey: .protocolLayouts)
         try c.encode(speedLimitWarningEnabled, forKey: .speedLimitWarningEnabled)
         try c.encode(speedLimitToleranceKmh, forKey: .speedLimitToleranceKmh)
+        try c.encode(fuelCalibrationLiters, forKey: .fuelCalibrationLiters)
+        try c.encode(fuelCalibrationKm, forKey: .fuelCalibrationKm)
+        try c.encode(fuelTotals, forKey: .fuelTotals)
+        try c.encode(hpMigrationDone, forKey: .hpMigrationDone)
     }
 
     /// The protocol the active `layout` belongs to. Consult only while the Consult session runs; Demo with the
@@ -192,5 +227,6 @@ public struct AppSettings: Sendable, Codable, Equatable {
 
     public static let defaults = AppSettings(
         session: SessionSettings(), alerts: .defaults, layout: .default, engine: .petrol48,
-        transport: .demo(.driving), adapter: nil, keepAwake: true, nightMode: .auto)
+        transport: .demo(.driving), adapter: nil, keepAwake: true, nightMode: .auto,
+        hpMigrationDone: true)  // fresh installs get the HP default layout directly
 }

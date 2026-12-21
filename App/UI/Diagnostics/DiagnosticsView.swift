@@ -69,6 +69,16 @@ struct DiagnosticsView: View {
                 SpeedLimitStatusSection()
                     .listRowBackground(palette.surface)
 
+                Section("Fuel model") {
+                    let target = model.settings.fuelTargetLitersPer100
+                    let method = model.fuel.method
+                    row("Method", method == .injector ? "Injector pulse" : method == .maf ? "MAF fallback" : ReadingFormatter.placeholder)
+                    row("Km learned", String(format: "%.1f km", model.fuel.totals.injectorKm))
+                    row("k (L per injector-ms)", model.fuel.currentK(target: target).map { String(format: "%.3e", $0) } ?? ReadingFormatter.placeholder)
+                    row("Calibrated vs raw", String(format: "x%.3f", model.fuel.calibrationVsRaw(target: target)))
+                }
+                .listRowBackground(palette.surface)
+
                 Section("Tools") {
                     NavigationLink("Raw console") { RawConsoleView() }
                     NavigationLink("Custom PIDs") { CustomPIDListView() }

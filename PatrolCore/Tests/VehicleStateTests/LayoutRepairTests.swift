@@ -47,8 +47,8 @@ private func consultSettings(_ layout: GaugeLayout) -> AppSettings {
         let l = ConsultLayout.default
         #expect(l.left == coolantKey)
         #expect(l.right == voltageKey)
-        // Standard default strip: load, throttle, IAT, MAF, timing, STFT. MAF and STFT stay in place.
-        let expected: [MetricKey] = [cKey(0x120F), .standard(.ltft1), cKey(0x1206), .standard(.maf),
+        // Standard default strip: load, throttle, IAT, MAF, timing, STFT. The MAF slot shows HP (est.) instead.
+        let expected: [MetricKey] = [cKey(0x120F), .standard(.ltft1), cKey(0x1206), ConsultIIMetrics.horsepower.key,
                                      cKey(0x110D), .standard(.stft1)]
         #expect(l.strip == expected)
         for k in allKeys(l) { #expect(ConsultLayout.isAvailable(k)) }

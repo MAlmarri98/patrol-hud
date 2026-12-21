@@ -66,8 +66,23 @@ public enum ConsultIIMetrics {
 
     public static let extras: [ConsultIIExtraMetric] = extraByID.map { $0.1 }
 
+    /// Derived dashboard values (no Consult id of their own; the app computes them from MAF 0x1209 and speed
+    /// 0x1102). Ids 0xF0xx never collide with real Consult ids. Offered in the picker after the extras.
+    public static let horsepower = extra(0xF001, "HP (est.)", "hp", 0...300, 0)
+    public static let fuelEconomy = extra(0xF002, "Fuel economy (approx.)", "L/100 km", 0...40, 1)
+    public static let instFuel = extra(0xF003, "Inst. fuel cons. (approx.)", "L/100 km", 0...30, 1)
+    public static let fuelUsed = extra(0xF004, "Fuel used (approx.)", "L", 0...100, 2)
+    public static let derived: [ConsultIIExtraMetric] = [horsepower, fuelEconomy, instFuel, fuelUsed]
+
+    /// Consult ids a derived key needs polled while it is on the layout.
+    public static func dependencies(of key: MetricKey) -> [UInt16] {
+        if key == horsepower.key { return [0x1209] }
+        if key == fuelEconomy.key || key == instFuel.key || key == fuelUsed.key { return [0x1209, 0x1206, 0x1102, 0x1201] }
+        return []
+    }
+
     public static func extra(for id: UUID) -> ConsultIIExtraMetric? {
-        extras.first { $0.id == id }
+        extras.first { $0.id == id } ?? derived.first { $0.id == id }
     }
 
     /// True for any key built from a Consult id UUID, including ids no longer offered (e.g. the removed
@@ -106,11 +121,15 @@ public enum ConsultIIMetrics {
     /// `slow` = the layout ids in order (deduped), then the ids of `alertKeys` (alert rule metrics), polled
     /// round-robin one per cycle. Unmapped keys are skipped.
     public static func pollPlan(layoutKeys: [MetricKey], alertKeys: [MetricKey] = []) -> (fast: [UInt16], slow: [UInt16]) {
-        let fast = fastIDs
+        // Injection pulse (1206) joins the fast list only while a fuel tile/card/graph is on the layout.
+        var fast = fastIDs
+        if layoutKeys.contains(where: { $0 == fuelEconomy.key || $0 == instFuel.key || $0 == fuelUsed.key }) {
+            fast.append(0x1206)
+        }
         var slow: [UInt16] = []
         for key in layoutKeys + alertKeys {
-            guard let id = consultID(for: key), !fast.contains(id), !slow.contains(id) else { continue }
-            slow.append(id)
+            let ids = consultID(for: key).map { [$0] } ?? dependencies(of: key)
+            for id in ids where !fast.contains(id) && !slow.contains(id) { slow.append(id) }
         }
         return (fast, slow)
     }
@@ -146,7 +165,7 @@ public enum ConsultIIMetrics {
 
     /// Every key the Consult main session can fill (standard + extras).
     public static var providedKeys: [MetricKey] {
-        selectable.map(\.key)
+        selectable.map(\.key) + derived.map(\.key)
     }
 
     /// The dashboard key for `id`, or nil when the id has no numeric mapping.

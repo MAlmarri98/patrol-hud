@@ -1,6 +1,7 @@
 // SecondaryStrip.swift (WP5, DESIGN.md sec. 17.3). Secondary tiles from the user's layout (up to 6) in an adaptive grid.
 import SwiftUI
 import PIDDecoding
+import ELM327
 
 struct SecondaryStrip: View {
     var keys: [MetricKey]
@@ -15,11 +16,15 @@ struct SecondaryStrip: View {
     var body: some View {
         let cols = columnCount
         let grid = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap, alignment: .top), count: cols)
-        LazyVGrid(columns: grid, spacing: HUDTheme.gap) {
-            ForEach(keys, id: \.self) { key in
-                SideGauge(key: key, style: .tile, sweepDelay: 0.3, regular: regular,
-                          onSelect: onSelect, onLongPress: onLongPress)
+        let fuelKey = ConsultIIMetrics.fuelEconomy.key
+        VStack(spacing: HUDTheme.gap) {
+            LazyVGrid(columns: grid, spacing: HUDTheme.gap) {
+                ForEach(keys.filter { $0 != fuelKey }, id: \.self) { key in
+                    SideGauge(key: key, style: .tile, sweepDelay: 0.3, regular: regular,
+                              onSelect: onSelect, onLongPress: onLongPress)
+                }
             }
+            if keys.contains(fuelKey) { FuelEconomyCard() }
         }
     }
 

@@ -76,7 +76,7 @@ import ELM327
             #expect(ConsultIIMetrics.key(for: s.consultID) == s.key)
             #expect(ConsultIIMetrics.consultID(for: s.key) == s.consultID)
         }
-        #expect(ConsultIIMetrics.providedKeys == keys)
+        #expect(ConsultIIMetrics.providedKeys == keys + ConsultIIMetrics.derived.map(\.key))
     }
 
     @Test func unconfirmedLabelling() {

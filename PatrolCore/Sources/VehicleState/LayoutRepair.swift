@@ -35,7 +35,17 @@ public enum ConsultLayout {
     }
 
     /// The default layout as shown in Consult mode.
-    public static var `default`: GaugeLayout { repaired(.default) }
+    public static var `default`: GaugeLayout { hpInsteadOfMAF(repaired(.default)) }
+
+    /// Swaps the MAF g/s slot for HP (est.). Does nothing when HP is already on the layout. MAF stays in the picker.
+    public static func hpInsteadOfMAF(_ layout: GaugeLayout) -> GaugeLayout {
+        let maf = MetricKey.standard(.maf), hp = ConsultIIMetrics.horsepower.key
+        let all = [layout.left, layout.right] + layout.strip
+        guard all.contains(maf), !all.contains(hp) else { return layout }
+        var l = layout
+        if l.left == maf { l.left = hp } else if l.right == maf { l.right = hp } else if let i = l.strip.firstIndex(of: maf) { l.strip[i] = hp }
+        return l
+    }
 }
 
 public enum LayoutRepair {
@@ -96,6 +106,16 @@ extension AppSettings {
         } else if old == nil, now == .nissanConsultII, s.protocolLayouts[VehicleProtocol.standardOBD2.rawValue] == nil {
             // Loaded in Consult mode with no saved standard layout: keep the pre-repair layout for standard mode.
             s.protocolLayouts[VehicleProtocol.standardOBD2.rawValue] = LayoutRepair.standardRepaired(layout)
+        }
+        if old == nil, !s.hpMigrationDone {
+            // One-time: MAF g/s tile -> HP (est.) in the saved Consult layout (active or stored).
+            s.hpMigrationDone = true
+            let consult = VehicleProtocol.nissanConsultII.rawValue
+            if now == .nissanConsultII {
+                s.layout = ConsultLayout.hpInsteadOfMAF(s.layout)
+            } else if let saved = s.protocolLayouts[consult] {
+                s.protocolLayouts[consult] = ConsultLayout.hpInsteadOfMAF(saved)
+            }
         }
         s.layout = now == .nissanConsultII ? ConsultLayout.repaired(s.layout) : LayoutRepair.standardRepaired(s.layout)
         return s

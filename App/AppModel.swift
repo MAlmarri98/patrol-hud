@@ -54,6 +54,9 @@ enum MainSession: Sendable {
     let speedLimit = SpeedLimitService()
 
     private(set) var snapshot = VehicleSnapshot()
+    /// Estimated horsepower and approximate fuel economy (derived from MAF and speed; see FuelEconomy.swift).
+    private(set) var fuel = FuelTracker()
+    @ObservationIgnored private var lastFuelSave = Date.distantPast
     private(set) var sessionState: SessionState = .idle
     private(set) var diagnostics = Diagnostics()
     /// Ring buffer, 500 entries.
@@ -152,6 +155,7 @@ enum MainSession: Sendable {
             return
         }
 
+        fuel = FuelTracker(totals: storedSettings.fuelTotals)
         reducer = VehicleStateReducer()
         reducer.update(customPIDs: storedSettings.session.customPIDs)
         alertEngine = AlertEngine(settings: storedSettings.alerts)
@@ -315,6 +319,7 @@ enum MainSession: Sendable {
         tickTask?.cancel(); tickTask = nil
 
         if let trip = tripRecorder.forceEnd(now: .now) { persist(trip) }
+        saveFuelTotals()
 
         reducer.apply(.state(.idle))
         sessionState = .idle
@@ -377,7 +382,43 @@ enum MainSession: Sendable {
             transitions += alertEngine.engineChanged(engine)
         }
         if let te = tripRecorder.tick(engine: engine, now: now) { handle(trip: te) }
+        advanceFuel(now: now)
         publish(transitions: transitions)
+    }
+
+    /// Feeds the HP / fuel estimators; only runs while the layout shows one of them.
+    private func advanceFuel(now: Date) {
+        let keys = Self.layoutKeys(storedSettings.layout)
+        let wanted = [ConsultIIMetrics.horsepower.key, ConsultIIMetrics.fuelEconomy.key,
+                      ConsultIIMetrics.instFuel.key, ConsultIIMetrics.fuelUsed.key]
+        guard wanted.contains(where: { keys.contains($0) }) else { return }
+        let snap = reducer.snapshot(now: now, alerts: [])
+        func fresh(_ key: MetricKey) -> Double? {
+            let r = snap.reading(key)
+            return r.status == .fresh ? r.value : nil
+        }
+        fuel.advance(maf: fresh(.standard(.maf)), speed: fresh(.standard(.speed)),
+                     rpm: fresh(.standard(.rpm)),
+                     pulseMs: ConsultIIMetrics.key(for: 0x1206).flatMap { fresh($0) },
+                     stft: fresh(.standard(.stft1)), ltft: fresh(.standard(.ltft1)),
+                     now: now, target: storedSettings.fuelTargetLitersPer100)
+        if !reducer.isDemo, fuel.totals != storedSettings.fuelTotals, now.timeIntervalSince(lastFuelSave) > 30 {
+            saveFuelTotals(now: now)
+        }
+    }
+
+    private func saveFuelTotals(now: Date = .now) {
+        guard !reducer.isDemo else { return }
+        lastFuelSave = now
+        storedSettings.fuelTotals = fuel.totals
+        try? settingsStore.save(storedSettings)
+    }
+
+    /// Settings "Reset learning": forgets the accumulated totals (calibration factor returns to 1.0).
+    func resetFuelLearning() {
+        fuel.resetLearning()
+        storedSettings.fuelTotals = fuel.totals
+        try? settingsStore.save(storedSettings)
     }
 
     private func currentEngine(now: Date) -> EngineStatus {
@@ -409,12 +450,30 @@ enum MainSession: Sendable {
         let now = Date.now
         var snap = reducer.snapshot(now: now, alerts: alertEngine.active)
         snap.updated = now
+        injectDerived(into: &snap)
         snapshot = snap
         let speedReading = snap.reading(.standard(.speed))
         speedLimit.updateVehicleSpeed(speedReading.status == .fresh ? speedReading.value : nil,
                                       enabled: storedSettings.speedLimitWarningEnabled,
                                       toleranceKmh: storedSettings.speedLimitToleranceKmh)
         for sink in sinks { sink.publish(snap, transitions: transitions) }
+    }
+
+    private func injectDerived(into snap: inout VehicleSnapshot) {
+        let date = snap.reading(.standard(.maf)).date
+        func put(_ x: ConsultIIExtraMetric, _ v: Double?) {
+            snap.readings[x.key] = Reading(value: v, date: date, status: v == nil ? .missing : .fresh)
+        }
+        put(ConsultIIMetrics.horsepower, fuel.hp)
+        var fuelValue: Double?
+        if let d = fuel.display() {
+            switch d {
+            case .litersPer100(let v), .litersPerHour(let v): fuelValue = v
+            }
+        }
+        put(ConsultIIMetrics.fuelEconomy, fuelValue)
+        put(ConsultIIMetrics.instFuel, fuel.instantLitersPer100)
+        put(ConsultIIMetrics.fuelUsed, fuel.method == nil ? nil : fuel.usedLiters)
     }
 
     // MARK: Logging
