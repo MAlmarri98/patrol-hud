@@ -5,6 +5,14 @@ import PIDDecoding
 import ELM327
 import VehicleState
 
+/// Sideways layout of the page (DESIGN 16.8).
+struct WidgetPageLandscape {
+    var fit: LandscapeFit
+    var speedDriver: SpeedReadoutDriver
+    /// Shown at full width between the speed and the grid.
+    var message: AnyView?
+}
+
 struct WidgetPageView: View {
     @Binding var isEditing: Bool
     /// Visible, also while pages move. Hidden pages keep their last content.
@@ -17,6 +25,8 @@ struct WidgetPageView: View {
     var onMainPage: () -> Void
     var onRemovePage: () -> Void
     var onOffRoadClosed: () -> Void
+    /// nil = upright.
+    var landscape: WidgetPageLandscape? = nil
 
     private struct Undo: Equatable {
         let id = UUID()
@@ -37,36 +47,18 @@ struct WidgetPageView: View {
 
     private var columns: Int {
         if typeSize.isAccessibilitySize { return 1 }
-        guard size.width > size.height, size.width >= 640 else { return 2 }
-        return size.width >= 800 ? 4 : 3
+        return landscape?.fit.pageTwoColumns ?? 2
     }
+
+    private var cardFit: WidgetCardFit? { landscape.map { WidgetCardFit($0.fit) } }
 
     var body: some View {
         let needs = isSettled && !showsOffRoad ? phoneNeeds : []
-        ScrollView(.vertical) {
-            Group {
-                if widgets.isEmpty {
-                    WidgetEmptyState(onStarterSet: useStarterSet, onAdd: { sheet = .add })
-                } else {
-                    WidgetGrid(widgets: widgets, columns: columns, isActive: isActive, isEditing: isEditing,
-                               actions: actions, onReorder: { order in change { $0.widgets = order } })
-                }
-            }
-            .padding(.horizontal, margin)
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity, minHeight: size.height * 0.7, alignment: .top)
-            .background {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.6) { beginEditing() }
-                    .accessibilityHidden(true)
-            }
+        VStack(spacing: 0) {
+            // Outside the scroll view, so cards never pass under the speed or the corner controls.
+            if let landscape { landscapeHeader(landscape) }
+            grid
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        .contentMargins(.bottom, 16, for: .scrollContent)
-        .accessibilityLabel("My page")
-        .safeAreaInset(edge: .bottom, spacing: 0) { bars }
         .sheet(item: $sheet) { mode in WidgetEditorSheet(mode: mode, onSave: save) }
         .fullScreenCover(isPresented: $showsOffRoad, onDismiss: onOffRoadClosed) {
             NavigationStack {
@@ -108,6 +100,74 @@ struct WidgetPageView: View {
         .onDisappear { model.phone.stop(.widgets) }
     }
 
+    private var grid: some View {
+        ScrollView(.vertical) {
+            Group {
+                if widgets.isEmpty {
+                    WidgetEmptyState(onStarterSet: useStarterSet, onAdd: { sheet = .add })
+                } else {
+                    WidgetGrid(widgets: widgets, columns: columns, isActive: isActive, isEditing: isEditing,
+                               actions: actions, onReorder: { order in change { $0.widgets = order } }, fit: cardFit)
+                }
+            }
+            .padding(.leading, landscape.map { CGFloat($0.fit.leadingMargin) } ?? margin)
+            .padding(.trailing, landscape.map { CGFloat($0.fit.trailingMargin) } ?? margin)
+            .padding(.top, landscape == nil ? 4 : 0)
+            .frame(maxWidth: .infinity, minHeight: size.height * (landscape == nil ? 0.7 : 0.5), alignment: .top)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.6) { beginEditing() }
+                    .accessibilityHidden(true)
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .contentMargins(.bottom, landscape.map { CGFloat($0.fit.bottomMargin) } ?? 16, for: .scrollContent)
+        .accessibilityLabel("My page")
+        .safeAreaInset(edge: .bottom, spacing: 0) { bars }
+    }
+
+    /// Live speed between the corner controls, or the edit buttons in place of it and the leading corner.
+    private func landscapeHeader(_ landscape: WidgetPageLandscape) -> some View {
+        let fit = landscape.fit
+        return VStack(spacing: 0) {
+            Group {
+                if isEditing {
+                    editBar(compact: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, fit.corner + LandscapeFit.gap)
+                } else {
+                    WidgetPageSpeed(isActive: isActive, speedDriver: landscape.speedDriver)
+                        .padding(.horizontal, fit.corner)
+                }
+            }
+            .frame(height: LandscapeFit.cornerHeight)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, LandscapeFit.pageTwoTop - LandscapeFit.cornerHeight)
+            if let message = landscape.message {
+                message
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, LandscapeFit.gap)
+            }
+        }
+        .padding(.top, fit.topMargin)
+        .padding(.leading, fit.leadingMargin)
+        .padding(.trailing, fit.trailingMargin)
+    }
+
+    private func editBar(compact: Bool) -> WidgetEditBar {
+        WidgetEditBar(count: widgets.count,
+                      roundSeconds: model.widgetRoundSeconds.flatMap { $0 > 1 ? $0 : nil },
+                      onAdd: { sheet = .add },
+                      onDone: { setEditing(false) },
+                      onStarterSet: useStarterSet,
+                      onMainPage: onMainPage,
+                      onOffRoad: { showsOffRoad = true },
+                      onRemovePage: { asksRemovePage = true },
+                      compact: compact)
+    }
+
     @ViewBuilder
     private var bars: some View {
         VStack(spacing: 0) {
@@ -117,16 +177,7 @@ struct WidgetPageView: View {
                     self.undo = nil
                 }
             }
-            if isEditing {
-                WidgetEditBar(count: widgets.count,
-                              roundSeconds: model.widgetRoundSeconds.flatMap { $0 > 1 ? $0 : nil },
-                              onAdd: { sheet = .add },
-                              onDone: { setEditing(false) },
-                              onStarterSet: useStarterSet,
-                              onMainPage: onMainPage,
-                              onOffRoad: { showsOffRoad = true },
-                              onRemovePage: { asksRemovePage = true })
-            }
+            if isEditing, landscape == nil { editBar(compact: false) }
         }
     }
 
@@ -241,5 +292,53 @@ struct WidgetPageView: View {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
         model.phone.setOrientation(scene.effectiveGeometry.interfaceOrientation)
+    }
+}
+
+/// Speed of the sideways page: same digits, colour and over-limit rule as the dial.
+private struct WidgetPageSpeed: View {
+    /// False while the page is hidden: the model is not read and nothing is drawn.
+    var isActive: Bool
+    var speedDriver: SpeedReadoutDriver
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.hudPalette) private var palette
+
+    var body: some View {
+        if isActive {
+            let snap = model.snapshot
+            let speed = snap.reading(.standard(.speed))
+            let isOver = model.speedLimit.isOver
+            let gps = model.speedLimit.gpsFix
+            TimelineView(.animation) { tl in
+                let digitColor = speedDriver.color(speed, isOver: isOver, now: tl.date, palette: palette)
+                HStack(spacing: 6) {
+                    // Both sides are always laid out, so the digits stay centred and going over moves nothing.
+                    warning.opacity(0)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(speedDriver.text(speed, snapshot: snap, gps: gps, now: tl.date))
+                            .font(HUDTheme.numeral(size: 40))
+                            .foregroundStyle(digitColor)
+                        Text("km/h")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    warning.opacity(digitColor == palette.crit ? 1 : 0)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Speed")
+            .accessibilityValue("\(ReadingFormatter.string(speed, decimals: 0)) km/h\(isOver ? ", over the limit" : "")")
+        } else {
+            Color.clear
+        }
+    }
+
+    private var warning: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(palette.crit)
     }
 }

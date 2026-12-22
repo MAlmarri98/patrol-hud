@@ -9,6 +9,8 @@ struct WidgetGrid: View {
     var isEditing: Bool
     var actions: (DashboardWidget) -> WidgetCard.Actions
     var onReorder: ([DashboardWidget]) -> Void
+    /// Sideways card sizes; nil = upright.
+    var fit: WidgetCardFit? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Order while a finger is down; saved once when it lifts.
@@ -22,13 +24,14 @@ struct WidgetGrid: View {
 
     var body: some View {
         let shown = draft ?? widgets
-        WidgetGridLayout(columns: columns, gap: HUDTheme.gap) {
+        WidgetGridLayout(columns: columns, gap: fit == nil ? HUDTheme.gap : CGFloat(LandscapeFit.pageTwoGap),
+                         cardHeight: fit?.height ?? 0) {
             ForEach(shown) { widget in
                 let index = shown.firstIndex { $0.id == widget.id } ?? 0
                 WidgetCard(widget: widget, isWide: widget.size == .full, isActive: isActive, isEditing: isEditing,
                            isLifted: draggedID == widget.id, canMoveEarlier: index > 0,
                            canMoveLater: index < shown.count - 1, actions: actions(widget),
-                           drag: dragGesture(widget.id))
+                           drag: dragGesture(widget.id), fit: fit)
                     .zIndex(draggedID == widget.id ? 1 : 0)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
                         frames[widget.id] = frame
@@ -83,6 +86,8 @@ private extension View {
 private struct WidgetGridLayout: Layout {
     var columns: Int
     var gap: CGFloat
+    /// Least card height. A card grows past it when its content needs more, such as the edit strip.
+    var cardHeight: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 0)).width
@@ -116,7 +121,7 @@ private struct WidgetGridLayout: Layout {
             let span = min(max(view[WidgetSpanKey.self], 1), count)
             if used + span > count { closeRow() }
             let w = column * CGFloat(span) + gap * CGFloat(span - 1)
-            let h = view.sizeThatFits(ProposedViewSize(width: w, height: nil)).height
+            let h = max(cardHeight, view.sizeThatFits(ProposedViewSize(width: w, height: nil)).height)
             frames.append(CGRect(x: (column + gap) * CGFloat(used), y: y, width: w, height: h))
             used += span
         }

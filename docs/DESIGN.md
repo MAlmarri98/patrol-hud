@@ -332,3 +332,163 @@ Reused unchanged: `HUDLabel`, `HUDTag`, `HUDValueText`, `HUDStat`, `HUDLinearSca
 - [ ] 320 pt wide and Pro Max, portrait and landscape, accessibility5, long Arabic labels: no clipping.
 - [ ] Greyscale: tilt warning, average against target, suggested, selected and unavailable are all readable.
 - [ ] On a real phone in the car: roll and pitch directions match the words in both orientations.
+
+## 16. Sideways dashboard (landscape)
+Applies to the Dashboard tab whenever width > height, on every iPhone (the old 640 pt rule goes). Replaces the landscape rules in sections 6 (size), 10 and 14.3 (columns). Upright is unchanged except for the rotate button. No new colour tokens.
+
+### 16.1 Page 1 layout
+The dial is centred at full height with a column on each side. There is **no full-width row**: controls sit in the two top corners and use the free space beside the dial's curve.
+
+```
++-[Menu][Live]----  .-""""-.  --[page][edit][rotate][Stop]-+  corners 44
+| [ side gauge 1 ] /        \ [ side gauge 2 ]             |  G
+| [ tile 1       ]|  HERO D  |[ tile 2       ]             |  tile height t
+| [ tile 3       ]|          |[ tile 4       ]             |
+| [ tile 5       ] \        / [ tile 6       ]             |
++-----------------  '-....-'  -----------------------------+
+```
+
+Tiles fill in the user's order, alternating leading and trailing. If one column has fewer tiles, its tiles stretch to fill the same height: no empty area.
+
+### 16.2 Sizes (pure function in core)
+Inputs: safe-area size `w`, `h`; insets `leading`, `trailing`, `bottom`, each measured separately; tile count `n`. Round down to whole points.
+
+| Name | Formula |
+|---|---|
+| Side margin, each side by itself | inset >= 16 ? 4 : 8 |
+| Usable width `W` | w - leading margin - trailing margin |
+| Usable height `H` | h - 4 - (bottom >= 16 ? 0 : 4) |
+| **Hero `D`** | **min(H, W - 16 - 2 x 120)** (columns never under 120) |
+| Column width `C` | (W - 16 - D) / 2, equal on both sides; gap to dial 8 |
+| Corner width `K` | C + D/2 - sqrt((D/2)^2 - (D/2 - 44)^2) |
+| Tile rows `r` | min(ceil(n / 2), 3); further rows scroll |
+| Column space `A` | H - 44 - 6, and - 6 more if r > 0 |
+| Largest useful gauge `Gmax` | (C - 16) x 0.92 + 12 |
+| Side gauge height `G` | r = 3: min(A x 0.46, Gmax). r = 2: min(A x 0.55, Gmax). r = 1: min(A x 0.70, Gmax). r = 0: A |
+| Tile height `t` | (A - G - 6 x (r - 1)) / r |
+| If t < 50 | G = max(94, A - 50r - 6 x (r - 1)), recompute t; if still under 50, t = 50 and the tiles scroll |
+| Gauge arc side `S` | min((G - 12) / 0.92, C - 16) |
+
+The side gauge minimum is **94** (was 100), reached only on very short screens. Gaps inside a column are 6.
+
+**Type sideways** (replaces the section 4 sizes and caps on this screen)
+
+| Text | Size |
+|---|---|
+| Hero speed | 0.27 x D, no cap, must stay inside 0.60R |
+| km/h; RPM value; dial numerals | 0.065 x D; 0.085 x D; 0.05 x D |
+| Side gauge value; unit; label | 0.30 x S; max(0.13 x S, 13); 14 (12 when C < 160) |
+| Tile value | C >= 160: min(0.60 x t, 48). C < 160: min(t - 24, 32) |
+| Tile unit; label | 15; 14 (12 and 12 when C < 160) |
+
+Check values, six tiles, default type, no message. Insets are typical; always read the real ones. 844 uses 47 / 34 / 21.
+
+| Screen | Insets lead / trail / bottom | H | D | C | K | G | S | Tile | Speed / side / tile digits |
+|---|---|---|---|---|---|---|---|---|---|
+| 568 x 320 | 0 / 0 / 0 | 312 | 296 | 120 | 162 | 94 | 89 | 120 x 50 | 79 / 26 / 26 |
+| 667 x 375 | 0 / 0 / 0 | 367 | 367 | 134 | 198 | 120 | 117 | 134 x 59 | 99 / 35 / 32 |
+| 812 x 375 | 50 / 50 / 21 | 350 | 350 | 169 | 228 | 132 | 130 | 169 x 50 | 94 / 39 / 30 |
+| **844 x 390** | 47 / 34 / 21 | 365 | **365** | 187 | 250 | 142 | **141** | **187 x 51** | **98 / 42 / 30** |
+| 852 x 393 | 59 / 59 / 21 | 368 | 368 | 171 | 235 | 143 | 142 | 171 x 52 | 99 / 42 / 31 |
+| 956 x 440 | 62 / 62 / 21 | 415 | 415 | 196 | 275 | 165 | 166 | 196 x 60 | 112 / 49 / 36 |
+
+All of these show six tiles without scrolling. At 693 x 320 (zoomed) the third row is cut off and scrolls, because smaller tiles would not be readable.
+
+Before and after at 844 x 390 ("before" is estimated from the client's photo):
+
+| | Before | After |
+|---|---|---|
+| Dial | about 247 (63% of screen height) | 365 (94%) |
+| Speed digits | about 59 | 98 |
+| Side gauge arc | about 95 | 141 |
+| Dial numerals | 13 | 18 |
+| Secondary tiles visible | 0 | 6, each 187 x 51 |
+
+**Compact variants, sideways only**
+- Side gauge: card fills C x G, padding 6. The label sits in the arc's bottom opening, so the arc uses the whole card. Arc stroke 0.07 x S. No caption line. The 132 minimum does not apply.
+- Tile, C >= 160: one row, label left (up to 2 lines), value and unit right, standard-width digits. C < 160: label above value, 2 pt top and bottom. 3 pt scale along the bottom edge. Severity icon beside the label, its space always reserved. Stale is `--`; the age is in the detail sheet.
+- Fuel economy and fuel range become normal compact tiles with "≈" before the value. The chart and Refuel card stay in the upright view; Refuel is also in Settings.
+
+### 16.3 Safe areas
+- Content runs to the safe area on each side, plus the small margin above. Read leading and trailing insets **separately**; never apply the larger one to both. Works for notch and Dynamic Island, on either side, and for equal insets (844 with 47 / 47: D 365, C 180).
+- The dial is centred between the columns, not on the screen. With unequal insets it shifts by half the difference when the phone turns round; sizes do not change.
+- Only `bg` runs under the notch, Dynamic Island and home indicator. Use measured insets, never device names. Hide the home indicator on this screen (`persistentSystemOverlays`) but keep its inset.
+
+### 16.4 Corner controls and way back
+Each corner is at most `K` wide, 44 high, gaps 6, top aligned with the dial. Always visible; never scrolls or fades. Nothing is drawn above the dial.
+
+| Corner | Item | Design | If it does not fit in K |
+|---|---|---|---|
+| Leading | **Menu** | glass capsule, `line.3.horizontal` + "Menu", 84 wide, at the outer edge | same: never icon only |
+| Leading | Connection state | capsule, 15 pt, one line: "Live", "Demo" (sand), "Not connected" | symbol only; the words go to the message slot |
+| Trailing | Page, only with two pages | 44 x 44 glass, "1/2" or "2/2"; tap switches page, swipe still works. Replaces the dots sideways | same |
+| Trailing | Customise | 44 x 44, `slider.horizontal.3` | second to give way: moves to the Menu |
+| Trailing | Rotate | 44 x 44, see 16.6 | same |
+| Trailing | Start / Stop | existing button, 88 wide, at the outer edge | first to give way: `play.fill` / `stop.fill`, 44 x 44 |
+
+- **Tab bar**: hidden only on the Dashboard while sideways, and its space is given to the content. Every other tab keeps it sideways, so Dashboard is one tap away there.
+- **Menu** (native menu): Trips, Faults, Diagnostics, Settings | Customise gauges ("Edit My page" on page 2) | Turn upright, Turn the other way round.
+
+### 16.5 Alerts, speed limit, overflow
+- **Message slot**: one slot in the leading column between side gauge and tiles, `C` wide, height 0 when empty. Priority: vehicle alert (section 7, min 48, wraps, tap to mute), then connection text when the capsule shows only a symbol (min 32), then the turn-round strip (16.6). It shortens only that column's tile area. Hero, corners and side gauges never move or resize.
+- **Speed-limit sign and over-limit speed**: inside the hero exactly as in section 6: sign beside km/h at max(D x 0.11, 28), digits `crit` plus the reserved triangle.
+- **Overflow rule**: only the tile areas scroll, vertically, each column by itself, when a message, large type or more than six tiles make them overflow. Tiles keep their height; a 16 pt fade at the bottom edge is the cue.
+- Hero collapse and the compact header are off sideways.
+- **Not connected**: same sizes, `--` in every value. No area collapses or stays empty.
+
+### 16.6 Rotate button and turning round
+- **Icon** shows the result: `iphone.landscape` when upright, `iphone` when sideways; 18 pt semibold, textSecondary. With Upright or Sideways fixed, a 9 pt `lock.fill` sits at its lower right in accent.
+- **Tap** switches between fixed Upright and fixed Sideways and saves it. **Hold** opens Automatic / Upright / Sideways with a checkmark; the same choice is in Settings, so the hold is never the only way.
+- **Upright placement**: status row, between customise and Start. Buttons there use 0 spacing when the row is under 350 wide. On a 320 pt screen that leaves about 120 for the capsule and DEMO tag: the capsule drops its second symbol first, then wraps as today.
+- **Turning round**: with Sideways fixed, both directions are allowed, so the phone flips by itself if rotation lock is off. The app cannot see rotation lock, so after each tap to Sideways show for 6 s in the message slot: "Upside down?" with a 44 pt **"Turn round"** button. It stays available in the Menu and in Settings.
+- Turn round fixes that side until it is used again or the direction setting changes. The last side is remembered for next time.
+- If iOS refuses the turn: keep the current layout, restore the old setting, message "Could not turn the screen".
+
+### 16.7 Settings
+First row in **Display**. Applies to the **Dashboard tab only** (both pages), and takes effect when it opens. Trips, Faults, Diagnostics and Settings always follow the phone.
+- Picker **"Screen direction"**: **Automatic** (default), **Upright**, **Sideways**.
+- Button "Turn the other way round", `rotate.right`, only when Sideways is chosen.
+- Footer: "Applies to the Dashboard. Automatic follows the phone. Upright and Sideways stay fixed, even with rotation lock on. If Automatic does not turn, switch off rotation lock in Control Center."
+
+### 16.8 Page 2 sideways
+- The corner controls stay exactly where they are on page 1. The space between them, where the dial was, shows live speed: 40 pt digits + "km/h" 15, with the section 6 over-limit colour and triangle. So the top strip is never empty. No title, no dots.
+- The grid starts 50 from the top, uses the full width `W` and all remaining height, and scrolls. Gap 8, card padding 10. A message goes full width above it.
+- Columns = clamp(floor((W + 8) / 236), 2, 3); column width = (W - 8 x (columns - 1)) / columns. Half = 1, Full = 2.
+- Card height = (H - 50 - 8) / 2 for every style, so **two full rows fill the screen**. This replaces the minimum heights in 14.3; the graph plot takes what is left under its header.
+- Number and bar value = min(0.32 x card height, 56). Round gauge: `S` and type from 16.2, with the card's own size as C x G. Labels 14, units 15.
+
+| Screen | Columns | Card | Value |
+|---|---|---|---|
+| 568 x 320 | 2 | 272 x 127 | 40 |
+| 844 x 390 | 3 | 246 x 153 | 48 |
+| 956 x 440 | 3 | 269 x 178 | 56 |
+
+- Edit mode: "Done", "Add widget" and the `ellipsis.circle` menu replace the leading corner and the speed, 44 high; no pinned bottom bar. The undo bar stays at the bottom.
+- Turning keeps the page, the edit mode and any open sheet.
+
+### 16.9 Accessibility and motion
+- **Dynamic Type**: corner controls and side gauges stop at xxLarge and support the large content viewer. Tiles from accessibility1: label above value, min height 80, two-line labels, and the area scrolls. Page 2 uses 1 column from accessibility1. Messages wrap and never clip.
+- **VoiceOver order**: message, Menu, connection, page, customise, rotate, Start/Stop, hero, side gauges, tiles.
+
+| Element | Label | Value / hint |
+|---|---|---|
+| Menu | "Menu" | "Trips, faults, diagnostics, settings and gauges" |
+| Page | "Dashboard page, 1 of 2" | "Switches page" |
+| Rotate, upright | "Turn screen sideways" | "Direction: Automatic", or "Upright, fixed" |
+| Rotate, sideways | "Turn screen upright" | "Direction: Automatic", or "Sideways, fixed" |
+| Turn round | "Turn the other way round" | "Use if the screen is upside down" |
+| Start / Stop | "Start" / "Stop" | also when icon only |
+
+- Rotate has custom actions Automatic, Upright, Sideways. After a turn, announce "Sideways view" or "Upright view" and keep focus on the rotate button. With VoiceOver on, the turn-round strip stays until dismissed.
+- **Motion**: the system turn only; the layout switches without its own animation and the launch sweep does not replay. The message slot opens in 0.25 s. **Reduce Motion**: the slot fades, tiles move at once, no added movement during a turn.
+
+### 16.10 Checks
+- [ ] All six sizes in 16.2, notch or Dynamic Island on either side, equal and unequal insets: hero, corners and side gauges fully visible, nothing under the cutout, six tiles without scrolling.
+- [ ] Dial at least 92% of screen height; no full-width row on page 1; no tab bar; no empty area below the side gauges, also when not connected.
+- [ ] Corner controls never touch the dial, with one page and with two.
+- [ ] Page 2: two full rows visible, speed shown between the corners.
+- [ ] Alert, connection lost and over limit at once: hero does not move, Stop and Menu stay reachable.
+- [ ] From sideways, every tab is reachable and Dashboard is one tap back.
+- [ ] Real phone, rotation lock on: rotate, Turn round and return to upright all work (not verifiable on Windows).
+- [ ] 320 pt upright in demo: capsule, DEMO, customise, rotate and Start fit.
+- [ ] Accessibility5, night, high contrast, Reduce Transparency, long Arabic labels: no clipping.

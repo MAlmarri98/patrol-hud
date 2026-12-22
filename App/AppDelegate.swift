@@ -17,6 +17,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    /// Fixed Dashboard direction (PLAN 12.3). Windows of other scenes, such as CarPlay, are never narrowed.
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if let role = window?.windowScene?.session.role, role != .windowApplication { return .allButUpsideDown }
+        return OrientationController.shared.mask
+    }
+
     #if CARPLAY_DRIVING_TASK
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,

@@ -11,6 +11,8 @@ struct RootView: View {
 
     @AppStorage("hud.dim") private var dim: Double = 1.0
     @AppStorage("hud.highContrast") private var highContrast = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var tab: AppTab = .dashboard
     @State private var screenDark = RootView.isScreenDark()
 
     var body: some View {
@@ -19,12 +21,14 @@ struct RootView: View {
             night: night, highContrast: highContrast || contrast == .increased,
             reduceTransparency: reduceTransparency)
 
-        TabView {
-            Tab("Dashboard", systemImage: "gauge.with.dots.needle.67percent") { DashboardView() }
-            Tab("Trips", systemImage: "road.lanes") { TripListView() }
-            Tab("Faults", systemImage: "exclamationmark.triangle") { FaultCodesView() }
-            Tab("Diagnostics", systemImage: "waveform.path.ecg") { DiagnosticsView() }
-            Tab("Settings", systemImage: "gearshape") { SettingsView() }
+        TabView(selection: $tab) {
+            Tab("Dashboard", systemImage: "gauge.with.dots.needle.67percent", value: AppTab.dashboard) {
+                DashboardView(openTab: { tab = $0 })
+            }
+            Tab("Trips", systemImage: "road.lanes", value: AppTab.trips) { TripListView() }
+            Tab("Faults", systemImage: "exclamationmark.triangle", value: AppTab.faults) { FaultCodesView() }
+            Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppTab.diagnostics) { DiagnosticsView() }
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) { SettingsView() }
         }
         .environment(\.hudPalette, palette)
         .tint(palette.accent)
@@ -38,6 +42,11 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
             screenDark = RootView.isScreenDark()
+        }
+        // Not onDisappear: sheets and covers can trigger it too.
+        .onChange(of: tab) { OrientationController.shared.setDashboardActive(tab == .dashboard) }
+        .onChange(of: scenePhase, initial: true) {
+            if scenePhase == .active { OrientationController.shared.sceneDidActivate() }
         }
     }
 

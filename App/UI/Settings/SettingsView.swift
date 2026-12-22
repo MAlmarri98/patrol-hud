@@ -91,6 +91,18 @@ struct SettingsView: View {
 
     private var displaySection: some View {
         Section {
+            Picker("Screen direction", selection: Binding(
+                get: { OrientationController.shared.setting.mode },
+                set: { OrientationController.shared.choose($0) })) {
+                Text("Automatic").tag(DashboardOrientation.Mode.automatic)
+                Text("Upright").tag(DashboardOrientation.Mode.upright)
+                Text("Sideways").tag(DashboardOrientation.Mode.sideways)
+            }
+            if model.settings.dashboardOrientation.mode == .sideways {
+                Button { OrientationController.shared.turnRound() } label: {
+                    HUDRowLabel("Turn the other way round", systemImage: "rotate.right")
+                }
+            }
             Picker("Night mode", selection: setting(\.nightMode)) {
                 Text("Auto").tag(NightMode.auto)
                 Text("On").tag(NightMode.on)
@@ -104,7 +116,9 @@ struct SettingsView: View {
             }
             Toggle("High contrast", isOn: $highContrast)
             Toggle("Keep screen awake while driving", isOn: setting(\.keepAwake))
-        } header: { HUDListHeader("Display") }
+        } header: { HUDListHeader("Display") } footer: {
+            HUDListFooter("Screen direction applies to the Dashboard. Automatic follows the phone. Upright and Sideways stay fixed, even with rotation lock on. If Automatic does not turn, switch off rotation lock in Control Center.")
+        }
     }
 
     private var speedLimitSection: some View {

@@ -114,6 +114,8 @@ public struct AppSettings: Sendable, Codable, Equatable {
     /// User-built dashboard pages after page 1. Shared by all vehicle profiles; never touched by layout repair.
     public var extraPages: [DashboardPage]
     public static let maxExtraPages = 1
+    /// Screen direction of the Dashboard. Older files: automatic.
+    public var dashboardOrientation: DashboardOrientation
 
     /// Target L/100 km: total liters / total km over the manual fill-up and the recorded ones
     /// (nil when nothing positive is entered).
@@ -146,7 +148,8 @@ public struct AppSettings: Sendable, Codable, Equatable {
                 fuelTotals: FuelTotals = FuelTotals(), hpMigrationDone: Bool = false,
                 fuelTankCapacityLiters: Double = FuelTank.defaultCapacityLiters,
                 fuelTank: FuelTank = FuelTank(), fillUps: [FillUpSample] = [],
-                extraPages: [DashboardPage] = []) {
+                extraPages: [DashboardPage] = [],
+                dashboardOrientation: DashboardOrientation = DashboardOrientation()) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -167,6 +170,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.fuelTank = fuelTank
         self.fillUps = fillUps
         self.extraPages = extraPages
+        self.dashboardOrientation = dashboardOrientation
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -174,7 +178,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         case protocolLayouts, otherModeLayout  // otherModeLayout: read-only (migration of older files)
         case speedLimitWarningEnabled, speedLimitToleranceKmh
         case fuelCalibrationLiters, fuelCalibrationKm, fuelTotals, hpMigrationDone
-        case fuelTankCapacityLiters, fuelTank, fillUps, extraPages
+        case fuelTankCapacityLiters, fuelTank, fillUps, extraPages, dashboardOrientation
     }
 
     public init(from decoder: any Decoder) throws {
@@ -208,6 +212,8 @@ public struct AppSettings: Sendable, Codable, Equatable {
         // A page that cannot be read is dropped; it must never cost the user the other settings.
         extraPages = ((try? c.decodeIfPresent([Lossy<DashboardPage>].self, forKey: .extraPages)) ?? [])
             .compactMap(\.value)
+        dashboardOrientation = (try? c.decodeIfPresent(DashboardOrientation.self, forKey: .dashboardOrientation))
+            ?? DashboardOrientation()
         // Older files kept one "other mode" layout (OBD-II vs Consult II): file it under the opposite protocol.
         if stored == nil, let legacyOther {
             let key = layoutProtocol == .nissanConsultII ? VehicleProtocol.standardOBD2 : .nissanConsultII
@@ -237,6 +243,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         try c.encode(fuelTank, forKey: .fuelTank)
         try c.encode(fillUps, forKey: .fillUps)
         try c.encode(extraPages, forKey: .extraPages)
+        try c.encode(dashboardOrientation, forKey: .dashboardOrientation)
     }
 
     /// The protocol the active `layout` belongs to. Consult only while the Consult session runs; Demo with the

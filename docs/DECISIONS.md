@@ -2,6 +2,43 @@
 
 Newest first. Format: date, change, reason, found by.
 
+## 2026-12-22: Sideways dashboard built and reviewed (architect)
+- **Status:** PLAN section 12 is marked `built`. No code was changed in the review. The first iOS compile and the phone checks are still to come.
+- **Accepted:** with no tiles, a message lies over the bottom of the side gauge instead of taking a place in the column.
+  - Why: the gauge fills the column, so there are no tiles to make room and nothing to scroll.
+  - Found by: developer 1.
+- **Known, not fixed:** if a turn from a rotate control is refused, `turnRequested` in `DashboardView` stays set, so the next turn may move VoiceOver focus to the rotate button.
+  - Found by: architect.
+
+## 2026-12-22: Sideways layout changed to a centred dial with two columns (architect)
+- **Changed:** PLAN 12.4 to 12.6 now follow the revised DESIGN section 16: dial centred at full height, a column on each side, controls in the two top corners, no bar or full-width row.
+  - Why: the dial and digits were too small; at 844 x 390 the dial goes from about 247 to 365 pt and six tiles are visible.
+  - Found by: client photo, worked out by ui-ux-designer.
+- **Changed:** leading and trailing insets are separate inputs, instead of one larger value for both sides.
+  - Why: using the larger one on both sides wastes width; sizes are the same whichever side the notch is on.
+  - Found by: ui-ux-designer; checked by architect with the formulas.
+- **Changed:** page 2 moves from developer 3 to developer 2, and four missing files (`WidgetGrid`, `WidgetCard`, `WidgetStyles`, `GraphWidget`) are added to the owner table.
+  - Why: the fixed card height on page 2 touches them, and developer 3 had most of the work.
+  - Found by: architect, reading the views.
+- **Decided:** page 2 has 2 or 3 columns sideways, not 3 or 4 as the brief says.
+  - Why: DESIGN 16.8 needs cards about 228 pt wide to stay readable; no iPhone has room for 4.
+  - Found by: architect, comparing the brief with DESIGN.
+- **Decided:** with one tile, the trailing side gauge card fills its whole column.
+  - Why: DESIGN 16.1 allows no empty area and that column has no tile to stretch.
+  - Found by: architect.
+- **Resolved:** DESIGN now agrees with the plan on the Dashboard-only scope and the 94 pt side gauge minimum, so the two differences noted below no longer apply.
+
+## 2026-12-22: Sideways dashboard and screen direction planned (architect)
+- **Decided:** PLAN section 12 adds a Dashboard direction option: Automatic (default), Upright, Sideways, with a rotate button and a one-screen sideways layout.
+  - Why: the client wants to view the dashboard with the iPhone sideways.
+  - Found by: client.
+- **Decided:** the option applies to the Dashboard tab only, not the whole app as DESIGN 16.7 says.
+  - Why: the brief asks that leaving the Dashboard restores normal rotation, so no other tab gets stuck sideways.
+  - Found by: architect, comparing DESIGN section 16 with the brief.
+- **Decided:** side gauges may shrink to 94 pt (DESIGN 16.2 has 100) when the screen is very short.
+  - Why: on a zoomed 6.1 inch iPhone (693 x 320) six tiles missed fitting by 5 pt.
+  - Found by: architect, running the size formulas over 13 iPhone sizes.
+
 ## 2026-12-22: Conformance review of the off-road screen and second page (architect)
 - **Changed (accepted):** the pager uses `.viewAligned(limitBehavior: .always)`, not `.paging`.
   - Why: page steps stay right with the side safe areas in landscape.

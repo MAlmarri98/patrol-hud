@@ -1,4 +1,4 @@
-// DashboardView.swift (WP5). Portrait + landscape layouts, TimelineView(.animation) for 60 fps.
+// DashboardView.swift (WP5). Upright layout, pages and shared controls. The sideways layout is in Landscape/.
 import SwiftUI
 import UIKit
 import PIDDecoding
@@ -6,10 +6,14 @@ import ELM327
 import VehicleState
 
 struct DashboardView: View {
+    /// Switches tabs from the sideways Menu, where the tab bar is hidden.
+    var openTab: (AppTab) -> Void
+
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var detail: DetailTarget?
     @State private var mutedUntil: Date?
@@ -28,6 +32,9 @@ struct DashboardView: View {
     @State private var isEditingPage = false
     /// Snapshot shown by page 1 while page 2 covers it, nil = live.
     @State private var heldMain: VehicleSnapshot?
+    /// A turn was asked for with a control, so VoiceOver focus returns to the rotate button after it.
+    @State private var turnRequested = false
+    @AccessibilityFocusState private var rotateFocused: Bool
 
     var body: some View {
         let settings = model.settings
@@ -36,48 +43,55 @@ struct DashboardView: View {
 
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
-            let margin = landscape ? HUDTheme.marginLandscape : HUDTheme.marginPortrait
-            let contentWidth = max(geo.size.width - margin * 2, 1)
-            let wideLandscape = landscape && geo.size.width >= 640
-            let heroSize = wideLandscape ? landscapeHero(geo.size) : portraitHero(geo.size, contentWidth: contentWidth)
-            let collapseDistance = HeroCollapse.distance(heroSize: Double(heroSize))
+            let margin = HUDTheme.marginPortrait
+            let fit = landscape ? landscapeFit(geo, tileCount: layout.strip.count) : nil
+            let message = fit.flatMap { landscapeMessage(snap, fit: $0) }
             ZStack {
                 palette.bg.ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onLongPressGesture(minimumDuration: 0.6) { customise() }
-                VStack(spacing: HUDTheme.gap) {
-                    // Pinned above the scroll area.
-                    VStack(spacing: 6) {
-                        statusRow
-                        alertBanner(snap)
-                    }
-                    .padding(.horizontal, margin)
-                    // In the gap below the row, so nothing moves.
-                    .overlay(alignment: .bottom) {
-                        if model.extraPage != nil {
-                            DashboardPageDots(page: isEditingPage ? .constant(.extra) : $page).offset(y: 9)
+                // The pager keeps its place in the tree in both directions, so page and edit state survive a turn.
+                VStack(spacing: landscape ? 0 : HUDTheme.gap) {
+                    if !landscape {
+                        // Pinned above the scroll area.
+                        VStack(spacing: 6) {
+                            statusRow(width: geo.size.width - margin * 2)
+                            alertBanner(snap)
+                            if OrientationController.shared.notice == .refused { TurnRefusedStrip() }
+                        }
+                        .padding(.horizontal, margin)
+                        // In the gap below the row, so nothing moves.
+                        .overlay(alignment: .bottom) {
+                            if model.extraPage != nil {
+                                DashboardPageDots(page: isEditingPage ? .constant(.extra) : $page).offset(y: 9)
+                            }
                         }
                     }
                     if model.extraPage == nil {
-                        mainPage(layout: layout, size: geo.size, contentWidth: contentWidth, margin: margin,
-                                 wideLandscape: wideLandscape, collapseDistance: collapseDistance)
+                        mainPage(layout: layout, size: geo.size, margin: margin, fit: fit, message: message)
                     } else {
                         DashboardPager(page: $page, isMoving: $pagesMoving, isEditing: isEditingPage,
                                        width: geo.size.width) {
-                            mainPage(layout: layout, size: geo.size, contentWidth: contentWidth, margin: margin,
-                                     wideLandscape: wideLandscape, collapseDistance: collapseDistance)
+                            mainPage(layout: layout, size: geo.size, margin: margin, fit: fit, message: message)
                                 .environment(\.heldSnapshot, heldMain)
                         } extra: {
                             WidgetPageView(isEditing: $isEditingPage, isActive: visible && (page == .extra || pagesMoving),
                                            isSettled: visible && page == .extra, size: geo.size, margin: margin,
                                            onSelect: select, onMainPage: showMainPage, onRemovePage: removePage,
-                                           onOffRoadClosed: applyKeepAwake)
+                                           onOffRoadClosed: applyKeepAwake,
+                                           landscape: fit.map { pageTwoLandscape($0, message: message) })
                         }
                     }
                 }
-                .padding(.top, 8)
+                .padding(.top, landscape ? 0 : 8)
+                if let fit { corners(fit) }
             }
+            .toolbarVisibility(landscape ? .hidden : .automatic, for: .tabBar)
+            .persistentSystemOverlays(landscape ? .hidden : .automatic)
+            .onChange(of: landscape) { turned(landscape: landscape) }
         }
+        // A keyboard in a sheet must not make an upright screen look sideways.
+        .ignoresSafeArea(.keyboard)
         .startupSweep()
         .sheet(item: $detail) { GaugeDetailSheet(key: $0.key) }
         .sheet(isPresented: pickerBinding) {
@@ -103,19 +117,34 @@ struct DashboardView: View {
         .onChange(of: scenePhase) { applyKeepAwake(); reportPage() }
     }
 
-    /// Page 1: the scrolling gauges with the compact header.
-    private func mainPage(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat, margin: CGFloat,
-                          wideLandscape: Bool, collapseDistance: Double) -> some View {
-        ScrollView(.vertical) {
-            Group {
-                if wideLandscape {
-                    landscapeBody(layout: layout, size: size, contentWidth: contentWidth)
-                } else {
-                    portraitBody(layout: layout, size: size, contentWidth: contentWidth)
-                }
+    /// Page 1. `fit` is nil when upright.
+    @ViewBuilder
+    private func mainPage(layout: GaugeLayout, size: CGSize, margin: CGFloat, fit: LandscapeFit?,
+                          message: LandscapeMessage?) -> some View {
+        if let fit {
+            LandscapeMainPage(fit: fit, layout: layout, message: message, onMute: muteAlerts,
+                              onSelect: select, onLongPress: openPicker) {
+                RPMArcGauge(landscape: true,
+                            sizes: HeroTypeSizes(speed: fit.speedSize, unit: fit.speedUnitSize,
+                                                 rpm: fit.rpmSize, numeral: fit.numeralSize),
+                            speedDriver: speedDriver, onSelect: heroSelect)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() })
             }
-            .padding(.horizontal, margin)
-            .padding(.top, 4)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Dashboard gauges")
+        } else {
+            uprightPage(layout: layout, size: size, margin: margin)
+        }
+    }
+
+    /// The scrolling gauges with the compact header.
+    private func uprightPage(layout: GaugeLayout, size: CGSize, margin: CGFloat) -> some View {
+        let contentWidth = max(size.width - margin * 2, 1)
+        let collapseDistance = HeroCollapse.distance(heroSize: Double(portraitHero(size, contentWidth: contentWidth)))
+        return ScrollView(.vertical) {
+            portraitBody(layout: layout, size: size, contentWidth: contentWidth)
+                .padding(.horizontal, margin)
+                .padding(.top, 4)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
@@ -186,6 +215,60 @@ struct DashboardView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isEditingPage.toggle() }
     }
 
+    // MARK: Sideways
+
+    private func landscapeFit(_ geo: GeometryProxy, tileCount: Int) -> LandscapeFit {
+        let insets = geo.safeAreaInsets
+        return LandscapeFit(safeWidth: Double(geo.size.width), safeHeight: Double(geo.size.height),
+                            leadingInset: Double(insets.leading), trailingInset: Double(insets.trailing),
+                            bottomInset: Double(insets.bottom), tileCount: tileCount,
+                            largeText: typeSize.isAccessibilitySize)
+    }
+
+    /// The most important message only: vehicle alert, connection words that do not fit the corner, turn notice.
+    private func landscapeMessage(_ snap: VehicleSnapshot, fit: LandscapeFit) -> LandscapeMessage? {
+        if let alert = topAlert(snap) {
+            return .alert(alert, MetricInfo.info(for: alert.metric, settings: model.settings))
+        }
+        let desc = LandscapeCorners.connection(model.sessionState, isDemo: isDemo)
+        if !LandscapeCorners.showsWords(desc, fit: fit) { return .connection(desc) }
+        switch OrientationController.shared.notice {
+        case .offerTurnRound: return .turnRound
+        case .refused: return .refused
+        case nil: return nil
+        }
+    }
+
+    private func pageTwoLandscape(_ fit: LandscapeFit, message: LandscapeMessage?) -> WidgetPageLandscape {
+        WidgetPageLandscape(fit: fit, speedDriver: speedDriver,
+                            message: message.map { AnyView(LandscapeMessageSlot(message: $0, onMute: muteAlerts)) })
+    }
+
+    private func corners(_ fit: LandscapeFit) -> some View {
+        LandscapeCorners(fit: fit, pages: model.extraPage == nil ? 1 : 2, page: shownPage, isEditing: isEditingPage,
+                         state: model.sessionState, isDemo: isDemo, isActive: isActive,
+                         isCustomising: model.isGaugePickerPresented || isEditingPage,
+                         rotateFocus: $rotateFocused, openTab: openTab,
+                         onPage: { if shownPage == .extra { showMainPage() } else { page = .extra } },
+                         onCustomise: customise, onStartStop: startStop, onTurn: { turnRequested = true })
+    }
+
+    /// The upright scroll view is rebuilt after a turn, so its collapse starts again from the top.
+    private func turned(landscape: Bool) {
+        collapse = 0
+        headerShown = false
+        scrollBaseline = nil
+        guard visible else { return }
+        let returnFocus = turnRequested
+        turnRequested = false
+        Task {
+            // After the new controls are in place.
+            try? await Task.sleep(for: .milliseconds(400))
+            if returnFocus { rotateFocused = true }
+            UIAccessibility.post(notification: .announcement, argument: landscape ? "Sideways view" : "Upright view")
+        }
+    }
+
     // MARK: Layouts
 
     private func portraitBody(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat) -> some View {
@@ -209,44 +292,10 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func landscapeBody(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat) -> some View {
-        let hero = landscapeHero(size)
-        let wide = size.width >= 800
-        let flankWidth = max(contentWidth * 0.22, 150)
-        let strip = Array(layout.strip.prefix(6))
-        return VStack(spacing: HUDTheme.gap) {
-            HStack(alignment: .top, spacing: HUDTheme.gap) {
-                SideGauge(key: layout.left, style: .card, sweepDelay: 0.15,
-                          onSelect: select, onLongPress: openPicker)
-                    .frame(width: flankWidth)
-                collapsingHero(RPMArcGauge(landscape: true, speedDriver: speedDriver, onSelect: heroSelect)
-                    .frame(width: hero, height: hero)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
-                    .frame(maxWidth: .infinity)
-                VStack(spacing: HUDTheme.gap) {
-                    SideGauge(key: layout.right, style: .card, sweepDelay: 0.15,
-                              onSelect: select, onLongPress: openPicker)
-                    if wide {
-                        SecondaryStrip(keys: strip, columns: 2, onSelect: select, onLongPress: openPicker)
-                    }
-                }
-                .frame(width: wide ? max(flankWidth, contentWidth * 0.26) : flankWidth)
-            }
-            if !wide {
-                SecondaryStrip(keys: strip, columns: 3, onSelect: select, onLongPress: openPicker)
-                    .modifier(HUDParallax(reduceMotion: reduceMotion))
-            }
-        }
-    }
-
     /// Hero: min(width - 32, height * 0.46), clamped 260...420, never wider than the content.
     private func portraitHero(_ size: CGSize, contentWidth: CGFloat) -> CGFloat {
         let base = min(size.width - 32, size.height * 0.46)
         return min(max(base, 260), 420, contentWidth)
-    }
-
-    private func landscapeHero(_ size: CGSize) -> CGFloat {
-        max(size.height * 0.80, 220)
     }
 
     /// Scroll-linked collapse of the hero gauge: shrink and fade only (fade only under Reduce Motion).
@@ -271,42 +320,56 @@ struct DashboardView: View {
         model.isGaugePickerPresented = true
     }
 
-    private var statusRow: some View {
+    private func startStop() {
+        if isActive { model.stopSession() } else { model.startSession() }
+    }
+
+    private func statusRow(width: CGFloat) -> some View {
         HStack(spacing: 8) {
-            ConnectionBanner(state: model.sessionState, isDemo: isDemo)
+            ConnectionBanner(state: model.sessionState, isDemo: isDemo, showsSymbol: width >= 300)
             Spacer(minLength: 0)
-            Button {
-                customise()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(model.isGaugePickerPresented || isEditingPage ? palette.accent : palette.textSecondary)
-                    .frame(width: HUDTheme.minTouch, height: HUDTheme.minTouch)
-                    .contentShape(Rectangle())
+            HStack(spacing: width < 350 ? 0 : 8) {
+                Button {
+                    customise()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(model.isGaugePickerPresented || isEditingPage ? palette.accent : palette.textSecondary)
+                        .frame(width: HUDTheme.minTouch, height: HUDTheme.minTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(shownPage == .extra ? "Edit My page" : "Customise gauges")
+                .accessibilityHint(shownPage == .extra ? "Add, move or remove widgets" : "Choose which gauges appear on the dashboard")
+                RotateButton(landscape: false) { turnRequested = true }
+                    .accessibilityFocused($rotateFocused)
+                Button(isActive ? "Stop" : "Start", action: startStop)
+                    .buttonStyle(.bordered)
+                    .tint(isActive ? palette.textSecondary : palette.accent)
+                    .frame(minHeight: HUDTheme.minTouch)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(shownPage == .extra ? "Edit My page" : "Customise gauges")
-            .accessibilityHint(shownPage == .extra ? "Add, move or remove widgets" : "Choose which gauges appear on the dashboard")
-            Button(isActive ? "Stop" : "Start") {
-                if isActive { model.stopSession() } else { model.startSession() }
-            }
-            .buttonStyle(.bordered)
-            .tint(isActive ? palette.textSecondary : palette.accent)
-            .frame(minHeight: HUDTheme.minTouch)
         }
+    }
+
+    private func topAlert(_ snap: VehicleSnapshot) -> ActiveAlert? {
+        guard let top = snap.alerts.max(by: { $0.level < $1.level }), top.level != .none,
+              mutedUntil.map({ $0 < .now }) ?? true else { return nil }
+        return top
     }
 
     @ViewBuilder
     private func alertBanner(_ snap: VehicleSnapshot) -> some View {
-        if let top = snap.alerts.max(by: { $0.level < $1.level }), top.level != .none,
-           mutedUntil.map({ $0 < .now }) ?? true {
-            AlertBanner(alert: top, info: MetricInfo.info(for: top.metric, settings: model.settings)) {
-                mutedUntil = Date.now.addingTimeInterval(60)
-                Task {
-                    try? await Task.sleep(for: .seconds(61))
-                    mutedUntil = nil
-                }
-            }
+        if let top = topAlert(snap) {
+            AlertBanner(alert: top, info: MetricInfo.info(for: top.metric, settings: model.settings),
+                        onAcknowledge: muteAlerts)
+        }
+    }
+
+    private func muteAlerts() {
+        mutedUntil = Date.now.addingTimeInterval(60)
+        Task {
+            try? await Task.sleep(for: .seconds(61))
+            mutedUntil = nil
         }
     }
 

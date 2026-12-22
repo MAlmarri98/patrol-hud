@@ -7,20 +7,24 @@ import VehicleState
 struct ConnectionBanner: View {
     var state: SessionState
     var isDemo: Bool
+    /// Off on very narrow screens; the mark and the words stay.
+    var showsSymbol = true
 
     @Environment(\.hudPalette) private var palette
 
     var body: some View {
-        let d = describe(state)
+        let d = Self.describe(state)
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 // Shape as well as color: filled = live, ring = idle, diamond = problem, spinner = working.
-                statusMark(d)
+                ConnectionMark(desc: d)
                     .frame(width: 14, height: 14)
                     .accessibilityHidden(true)
-                Image(systemName: d.symbol)
-                    .imageScale(.small)
-                    .accessibilityHidden(true)
+                if showsSymbol {
+                    Image(systemName: d.symbol)
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
                 Text(d.text)
                     .monospacedDigit()
                     .lineLimit(3)
@@ -43,20 +47,8 @@ struct ConnectionBanner: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
-    @ViewBuilder
-    private func statusMark(_ d: Desc) -> some View {
-        if d.busy {
-            ProgressView().controlSize(.mini).tint(d.tint(palette))
-        } else if d.good {
-            Circle().frame(width: 8, height: 8)
-        } else if d.warn {
-            Rectangle().frame(width: 7, height: 7).rotationEffect(.degrees(45))
-        } else {
-            Circle().strokeBorder(lineWidth: 1.5).frame(width: 8, height: 8)
-        }
-    }
-
-    private struct Desc {
+    /// State in words, with its symbol. Also used by the sideways corner and message slot.
+    struct Desc {
         var text: String
         var symbol: String
         var warn = false
@@ -65,9 +57,9 @@ struct ConnectionBanner: View {
         func tint(_ p: HUDPalette) -> Color { warn ? p.warn : (good ? p.accent : p.textSecondary) }
     }
 
-    private func seconds(_ d: Duration) -> Int { max(Int(d.components.seconds), 0) }
+    private static func seconds(_ d: Duration) -> Int { max(Int(d.components.seconds), 0) }
 
-    private func describe(_ s: SessionState) -> Desc {
+    static func describe(_ s: SessionState) -> Desc {
         switch s {
         case .idle: Desc(text: "Not connected", symbol: "bolt.slash")
         case .connecting: Desc(text: "Connecting to adapter", symbol: "antenna.radiowaves.left.and.right", busy: true)
@@ -86,6 +78,24 @@ struct ConnectionBanner: View {
             case .unsupported: Desc(text: "Bluetooth LE not available", symbol: "xmark.circle", warn: true)
             case .noAdapterSelected: Desc(text: "No adapter selected", symbol: "questionmark.circle", warn: true)
             }
+        }
+    }
+}
+
+/// Shape as well as color: filled = live, ring = idle, diamond = problem, spinner = working.
+struct ConnectionMark: View {
+    var desc: ConnectionBanner.Desc
+    @Environment(\.hudPalette) private var palette
+
+    var body: some View {
+        if desc.busy {
+            ProgressView().controlSize(.mini).tint(desc.tint(palette))
+        } else if desc.good {
+            Circle().frame(width: 8, height: 8)
+        } else if desc.warn {
+            Rectangle().frame(width: 7, height: 7).rotationEffect(.degrees(45))
+        } else {
+            Circle().strokeBorder(lineWidth: 1.5).frame(width: 8, height: 8)
         }
     }
 }

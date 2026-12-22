@@ -123,4 +123,66 @@ import ELM327
         #expect(VehicleProtocol.mercedesE63W213.preferredELMProtocol == .can11_500)
         #expect(VehicleProtocol.standardOBD2.preferredELMProtocol == nil)
     }
+
+    // MARK: Dashboard orientation
+
+    /// Settings with non-default values, encoded, with `dashboardOrientation` replaced (nil = key removed).
+    private func decodeSettings(orientation: Any?) throws -> (decoded: AppSettings, original: AppSettings) {
+        var s = AppSettings.defaults
+        s.transport = .bluetooth
+        s.vehicleProtocol = .mercedesE63W213
+        s.nightMode = .on
+        s.keepAwake = false
+        s.speedLimitToleranceKmh = 15
+        s.fuelCalibrationKm = 512
+        s.layout.strip = [.standard(.load)]
+        s.dashboardOrientation = DashboardOrientation(mode: .sideways, side: .left, sideFixed: true)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
+        #expect(json["dashboardOrientation"] != nil)
+        json["dashboardOrientation"] = orientation
+        let data = try JSONSerialization.data(withJSONObject: json)
+        return (try JSONDecoder().decode(AppSettings.self, from: data), s)
+    }
+
+    @Test func olderSettingsFileDecodesToAutomaticOrientation() throws {
+        let (decoded, original) = try decodeSettings(orientation: nil)
+        #expect(decoded.dashboardOrientation == DashboardOrientation())
+        #expect(decoded.dashboardOrientation.mode == .automatic)
+        var expected = original
+        expected.dashboardOrientation = DashboardOrientation()
+        #expect(decoded == expected)
+    }
+
+    @Test func unreadableOrientationFallsBackFieldByField() throws {
+        func read(_ v: Any) throws -> DashboardOrientation {
+            let (decoded, original) = try decodeSettings(orientation: v)
+            var expected = original
+            expected.dashboardOrientation = decoded.dashboardOrientation
+            #expect(decoded == expected)
+            return decoded.dashboardOrientation
+        }
+        #expect(try read(["mode": "diagonal", "side": "left", "sideFixed": true])
+                == DashboardOrientation(mode: .automatic, side: .left, sideFixed: true))
+        #expect(try read(["mode": "sideways", "side": "top", "sideFixed": true])
+                == DashboardOrientation(mode: .sideways, side: .right, sideFixed: true))
+        #expect(try read(["mode": "sideways", "side": "left", "sideFixed": "yes"])
+                == DashboardOrientation(mode: .sideways, side: .left, sideFixed: false))
+        #expect(try read(["mode": "upright"]) == DashboardOrientation(mode: .upright))
+        #expect(try read("sideways") == DashboardOrientation())
+        #expect(try read(7) == DashboardOrientation())
+        #expect(try read(NSNull()) == DashboardOrientation())
+    }
+
+    @Test func dashboardOrientationRoundTrip() throws {
+        #expect(AppSettings.defaults.dashboardOrientation == DashboardOrientation())
+        for mode in DashboardOrientation.Mode.allCases {
+            for side in [ScreenSide.left, .right] {
+                for fixed in [false, true] {
+                    var s = AppSettings.defaults
+                    s.dashboardOrientation = DashboardOrientation(mode: mode, side: side, sideFixed: fixed)
+                    #expect(try roundTrip(s) == s)
+                }
+            }
+        }
+    }
 }

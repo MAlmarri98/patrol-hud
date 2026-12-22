@@ -795,3 +795,188 @@ Phone values: `.missing` when nil, otherwise `.fresh`. Trip values: `.missing` w
 - Paging: vertical scroll, parallax, hero collapse and the 0.6 s hold with the pager present, plus rotation on page 2. Not verifiable on Windows.
 - `App/AppModel.swift` has one owner (B); C and D request changes instead of editing it.
 - Swiping back to page 1 on the Patrol shows held side-gauge values until the first round completes.
+
+## 12. Sideways dashboard and screen direction (2026-12-22) `built`
+Built and reviewed by reading; PatrolCore tests pass. Not yet compiled for iOS or tried on a phone, so the 12.7 phone checks are open.
+
+Visuals, wording, formulas and compact variants: DESIGN section 16. This section owns logic, files and tests. Scope is the Dashboard tab only (DESIGN 16.7).
+
+Upright must look and behave exactly as now, apart from the rotate button. Default is Automatic, which follows the phone as today; only the sideways layout is new.
+
+### 12.1 Owners (no file has two owners)
+| Dev | New files | Edits |
+|---|---|---|
+| **1** core | `PatrolCore/Sources/VehicleState/DashboardOrientation.swift`, `LandscapeFit.swift`; `Tests/VehicleStateTests/{DashboardOrientationTests,LandscapeFitTests}.swift` | `AppSettings.swift`, `Tests/VehicleStateTests/SettingsTests.swift` |
+| **2** app orientation and page 2 | `App/Services/OrientationController.swift`, `App/UI/AppTab.swift` | `AppDelegate.swift`, `UI/RootView.swift`, `UI/Settings/SettingsView.swift`; in `UI/Dashboard/Pages/`: `WidgetPageView`, `WidgetEditBar`, `WidgetGrid`, `WidgetCard`, `WidgetStyles`, `GraphWidget` |
+| **3** page 1 and corners | `App/UI/Dashboard/Landscape/{LandscapeCorners,LandscapeMainPage,LandscapeMessageSlot,RotateButton}.swift` | `DashboardView`, `SideGauge`, `RPMArcGauge`, `ConnectionBanner` (all in `UI/Dashboard/`) |
+
+No change: `PatrolHUD-Info.plist` (already lists portrait and both landscapes), `project.yml` (sources are globbed), `AppModel.swift` (a direction change only saves; it does not touch the session or poll plan), `App/CarPlay`, `OffRoadView`, `PhoneSensors`, `HUDTheme`, `SecondaryStrip`, `DashboardPager`, `DashboardPageDots` (the last two are only used differently by `DashboardView`).
+
+**Order**: step 0, each dev lands the public signatures below as compiling stubs: Dev 1 12.2 and 12.4, Dev 2 12.3 and the `WidgetPageView` parameters (12.5), Dev 3 the `DashboardView(openTab:)` initialiser. Then all work in parallel.
+
+### 12.2 Setting and rules (1; pure, no UIKit)
+```swift
+public enum ScreenSide: String, Codable, Sendable { case left, right; public var opposite: ScreenSide { get } }
+public enum ScreenOrientation: Hashable, Sendable { case portrait, landscape(ScreenSide) }   // = UIInterfaceOrientation
+
+public struct DashboardOrientation: Codable, Equatable, Sendable {
+    public enum Mode: String, Codable, Sendable, CaseIterable { case automatic, upright, sideways }
+    public var mode: Mode            // .automatic
+    public var side: ScreenSide      // .right; the side asked for first
+    public var sideFixed: Bool       // false = both landscapes allowed
+    public init(mode: Mode = .automatic, side: ScreenSide = .right, sideFixed: Bool = false)
+    public func choosing(_ mode: Mode) -> Self                          // keeps side, clears sideFixed
+    public func turnedRound(from actual: ScreenOrientation?) -> Self    // sideways, fixed, opposite of actual if landscape, else of `side`
+}
+
+public struct OrientationPlan: Equatable, Sendable {
+    public var allowed: Set<ScreenOrientation>
+    public var request: Set<ScreenOrientation>?   // nil = ask iOS for nothing
+    public static func make(_ setting: DashboardOrientation, dashboardActive: Bool, actual: ScreenOrientation,
+                            deviceIsSideways: Bool, releasing: Bool) -> OrientationPlan
+}
+```
+`AppSettings.dashboardOrientation` (last `init` parameter, defaulted): missing or unreadable = default, and each field inside falls back on its own.
+
+`releasing` = a narrower mask was applied and the screen has not yet been handed back to the phone (12.3). `deviceIsSideways` = `UIDevice.current.orientation.isLandscape`.
+
+| Case | allowed | request |
+|---|---|---|
+| Dashboard not active, or Automatic | all three | `portrait` if releasing, actual is landscape and the device is not sideways. Both landscapes if releasing, actual is portrait and the device is sideways. Else nil |
+| Upright | portrait | `portrait` if actual is landscape |
+| Sideways, side not fixed | both landscapes | if actual is portrait: both when the device is sideways (iOS picks the right one), else `side` |
+| Sideways, side fixed | that side | that side if actual differs |
+
+### 12.3 Orientation controller (2)
+```swift
+@MainActor @Observable final class OrientationController {
+    static let shared: OrientationController
+    enum Notice { case offerTurnRound, refused }
+    private(set) var notice: Notice?
+    var setting: DashboardOrientation { get }                 // AppModel.shared.settings.dashboardOrientation
+    var mask: UIInterfaceOrientationMask { get }              // read by AppDelegate
+    func choose(_ mode: DashboardOrientation.Mode)
+    func turnRound()
+    func setDashboardActive(_ active: Bool)                   // starts true: the app opens on Dashboard
+    func sceneDidActivate()
+    func dismissNotice()
+}
+enum AppTab: Hashable { case dashboard, trips, faults, diagnostics, settings }
+```
+- **Delegate**: `application(_:supportedInterfaceOrientationsFor:)` returns `.allButUpsideDown` when the window's scene role is known and is not `.windowApplication` (CarPlay); otherwise `mask`.
+- **Apply**, in this order: build the plan, store the mask, call `setNeedsUpdateOfSupportedInterfaceOrientations()` on the root view controller and each presented one, then `requestGeometryUpdate(.iOS(interfaceOrientations:), errorHandler:)` if there is a request. Only on the `.windowApplication` scene and only when it is `foregroundActive`; otherwise the next `sceneDidActivate()` applies it.
+- **Actual orientation**: `scene.effectiveGeometry.interfaceOrientation`; `.unknown` counts as portrait. Call `beginGeneratingDeviceOrientationNotifications()` once.
+- **Refused**: the error handler hops to the main actor. There is no success callback, so also check 1 s after a request that the actual orientation is one of those requested or, for a narrow mask, allowed. A newer apply cancels the older check.
+  - After `choose` or `turnRound` on the Dashboard: put back the last setting that worked, apply it without a request, show `.refused` for 4 s.
+  - After launch, tab switch or foreground: keep the setting, show nothing, try again at the next activation. No retry loop.
+- **Releasing**: set when a narrow mask is applied; cleared only when an all-three plan has no request or its request passed that check. So a refused return to upright is tried again at the next activation or tab switch, and no tab stays stuck.
+- **Deferred apply**: if the scene is not active, neither the stored mask nor `releasing` changes.
+- **Notice**: `.offerTurnRound` for 6 s after `choose(.sideways)` succeeds on the Dashboard; with VoiceOver on it stays until dismissed. `turnRound()` and leaving the Dashboard clear it.
+- **Settings tab**: `choose` and `turnRound` only save, because the Dashboard is not active. They take effect when it opens. The Picker binds to `choose`, never to the setting directly.
+
+| Event | Behaviour |
+|---|---|
+| Launch | mask comes from the saved setting before the first frame; `sceneDidActivate()` then requests if needed |
+| Bluetooth relaunch, no scene | nothing is requested |
+| Tab switch | `RootView` holds `@State tab: AppTab` with `TabView(selection:)`; `onChange` calls `setDashboardActive(tab == .dashboard)`. Never use `onDisappear`, which covers can also trigger |
+| Sheet from the Dashboard | tab unchanged, so the direction stays |
+| Off-road opened from page 2 | same: the mask stays and it shows the actual orientation. Opened from Trips: follows the phone |
+| Background / foreground | no change in background; `RootView` calls `sceneDidActivate()` when `scenePhase` becomes active |
+
+`RootView` creates `DashboardView(openTab: { tab = $0 })`. Dev 3 lands that initialiser in step 0.
+
+### 12.4 Sizes (1; pure)
+```swift
+public struct LandscapeFit: Equatable, Sendable {
+    public struct Column: Equatable, Sendable {
+        public let tileCount: Int
+        public let tileHeight: Double                                // 0 without tiles
+        public let tileArea: Double                                  // visible height below the gauge, no message
+        public func scrolls(messageHeight: Double = 0) -> Bool       // message > 0 also costs its 6 pt gap
+    }
+    public struct TrailingCorner: Equatable, Sendable { public let stopHasText, showsCustomise: Bool }
+
+    public init(safeWidth: Double, safeHeight: Double, leadingInset: Double, trailingInset: Double,
+                bottomInset: Double, tileCount: Int, largeText: Bool = false)   // largeText = accessibility1 and up
+    public let leadingMargin, trailingMargin, topMargin, bottomMargin: Double   // 4 or 8 | 4 or 8 | 4 | 0 or 4
+    public let usableWidth, usableHeight: Double                     // W, H
+    public let hero, column, corner: Double                          // D, C, K
+    public let gaugeArc: Double                                      // S, same on both sides
+    public let leadingGaugeHeight, trailingGaugeHeight: Double       // both G, except with one tile
+    public let leading, trailing: Column
+    public let speedSize, speedUnitSize, rpmSize, numeralSize: Double
+    public let sideValueSize, sideUnitSize, sideLabelSize: Double
+    public let tileValueSize, tileUnitSize, tileLabelSize: Double
+    public let tileIsOneRow: Bool                                    // C >= 160 and not largeText
+    public let pageTwoColumns: Int
+    public let pageTwoCardWidth, pageTwoCardHeight, pageTwoValueSize: Double   // width of one column
+    public func trailingCorner(pages: Int) -> TrailingCorner
+    public static func arc(width: Double, height: Double) -> Double    // the S formula; also page 2 round gauges
+    public func tiles<T>(_ all: [T]) -> (leading: [T], trailing: [T])  // alternates: 1st leading, 2nd trailing
+    public static let cornerHeight = 44.0, gap = 6.0, heroGap = 8.0, pageTwoTop = 50.0, pageTwoGap = 8.0
+}
+```
+Formulas: DESIGN 16.2 and 16.8. Rules the table leaves open:
+- **Insets**: `safeWidth`/`safeHeight` exclude the insets. The insets only choose the margins, each side by itself. Swapping leading and trailing must not change any size.
+- **Rounding**: round down D, C, K, G, S, t and type sizes **as each is computed**; S and t use the rounded G. Nothing is ever negative.
+- **Uneven counts**: leading gets ceil(n/2), trailing floor(n/2). `t` and the tile type come from the longer column. A column with fewer tiles, up to 3, stretches them: `(A - G - 6(k-1))/k`, never under `t`. From the fourth tile a column keeps `t` and scrolls.
+- **One tile**: the trailing column has none, so its gauge card is `H - 50` high; the arc stays S.
+- **Large text**: G as normal, tile height `max(80, value above)`, label above value, `pageTwoColumns` 1.
+- **Page 2 columns**: 2 or 3 as DESIGN 16.8. No iPhone reaches 4 at a readable card width.
+- **Trailing corner** in K, items 44, Start/Stop 88 with text, gaps 6. Full set: 238 with two pages, 188 with one. First drop the Start/Stop text (194 / 144), then move Customise to the Menu (144 / 94).
+
+### 12.5 Dashboard layout (3; page 2: 2)
+- `landscape = width > height`, measured with `.ignoresSafeArea(.keyboard)` so a keyboard cannot flip it. `wideLandscape` and the old `landscapeBody` go. `LandscapeFit` is built once in `DashboardView` from the measured `safeAreaInsets.leading`, `.trailing` and `.bottom`, never the larger side for both.
+- **State stays in `DashboardView`**, above the upright/sideways branch: `page`, `isEditingPage`, `detail`, `mutedUntil`, `speedDriver`, `heldMain`. Sheets are attached outside the branch. Rotation never calls start, stop or a poll change.
+- **Corners**: `LandscapeCorners`, one overlay outside the pager, so both pages share it. Leading: Menu, connection capsule. Trailing: page, Customise, rotate, Start/Stop, per `fit.trailingCorner(pages:)`. Each at most `fit.corner` wide, 44 high. No bar, no full-width row. The page button sets `page`. The Menu uses `openTab` and is always visible: it is the way back.
+- **Page 1**: `LandscapeMainPage` = leading column, 8, hero, 8, trailing column. The hero is centred vertically in H; the corners start at the top margin. Each column leaves 50 free for its corner, then side gauge, then its own `ScrollView` of tiles with the 16 pt fade cue. It uses every tile in the strip, not the first six. `LandscapeMessageSlot` sits in the leading column between gauge and tiles and shortens only that tile area. With no page 2 it is used directly, with no pager in the tree (11.9).
+- **Hero**: type sizes come from `fit` through an optional parameter of `RPMArcGauge` (nil = upright sizes), used by the live digits and by the static dial renderer's spec, so its cache follows the size. Collapse and `CompactHeroHeader` are off sideways. The sign and red digits stay inside `RPMArcGauge`, so they show whenever the hero does.
+- **Side gauge and tile**: new `SideGauge` styles for the compact card and tile. `.card` and `.tile` stay untouched. `ConnectionBanner` exposes its state text and symbol for the capsule and message slot. Fuel economy and range are compact tiles sideways.
+- **Pager**: same `DashboardPager` in both directions; it already re-applies the page when the width changes.
+- **Page 2** (2): `WidgetPageView` gets one new optional parameter, nil = upright exactly as now:
+  ```swift
+  struct WidgetPageLandscape { var fit: LandscapeFit; var speedDriver: SpeedReadoutDriver; var message: AnyView? }
+  ```
+  - Top 50 pt: live speed centred between the corners. While editing, Done, Add widget and the ellipsis menu take its place and the leading corner's; `DashboardView` hides the leading corner when `isEditingPage`. The trailing corner stays.
+  - Below: message at full width, then the grid with `fit.pageTwoColumns` and gap 8. Every card is `fit.pageTwoCardHeight` high, padding 10, so two full rows show. Round gauges use `LandscapeFit.arc` with the card's own width and height, and the side gauge type ratios of that arc. No bottom edit bar; the undo bar stays at the bottom.
+  - Card height and value size reach `WidgetGrid`, `WidgetCard`, `WidgetContent` and `GraphWidget` as optional values, default nil. Upright and the editor previews, which share `WidgetContent`, must not change. The graph plot takes the height left in the card.
+- **Tab bar**: `.toolbarVisibility(landscape ? .hidden : .automatic, for: .tabBar)` on the Dashboard content only. Home indicator: `persistentSystemOverlays(.hidden)` sideways, inset kept.
+- **Rotate button**: `RotateButton` in the upright status row and in the trailing corner. Tap = `choose(landscape ? .upright : .sideways)`; hold = the three choices.
+- VoiceOver order and large text: DESIGN 16.9.
+
+### 12.6 Tests (PatrolCore, run locally)
+| File | Must assert |
+|---|---|
+| `SettingsTests` | migration: JSON without the key decodes to the default and leaves every other field equal; unknown mode, unknown side and wrong type fall back; round trip |
+| `DashboardOrientationTests` | every row of the 12.2 table, both sides, device sideways or not; not active always allows all three; Automatic without `releasing` never requests; `request` is always a subset of `allowed`; releasing back to upright and back to sideways; `choosing` clears `sideFixed`; `turnedRound` twice returns to the first side |
+| `LandscapeFitTests` | the tables and rules below |
+
+Exact values, six tiles, no message. Screen sizes are full screen; the test subtracts the insets first (844 x 390 gives safe 763 x 369). Insets are typical, not measured.
+
+| Screen | Lead / trail / bottom | W | H | D | C | K | G | S | t | Speed / side / tile digits | Page 2: columns, card, value |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 568 x 320 | 0 / 0 / 0 | 552 | 312 | 296 | 120 | 162 | 94 | 89 | 50 | 79 / 26 / 26 | 2, 127, 40 |
+| 667 x 375 | 0 / 0 / 0 | 651 | 367 | 367 | 134 | 198 | 120 | 117 | 59 | 99 / 35 / 32 | 2, 154, 49 |
+| 693 x 320 | 47 / 34 / 21 | 604 | 295 | 295 | 146 | 188 | 94 | 89 | 50, **scrolls** | 79 / 26 / 26 | 2, 118, 37 |
+| **844 x 390** | 47 / 34 / 21 | 755 | 365 | **365** | 187 | 250 | 142 | **141** | **51** | **98 / 42 / 30** | 3, 153, 48 |
+| 844 x 390 | 47 / 47 / 21 | 742 | 365 | 365 | 180 | 243 | 142 | 141 | 51 | 98 / 42 / 30 | 3, 153, 48 |
+| 852 x 393 | 59 / 59 / 21 | 726 | 368 | 368 | 171 | 235 | 143 | 142 | 52 | 99 / 42 / 31 | 3, 155, 49 |
+| 956 x 440 | 62 / 62 / 21 | 824 | 415 | 415 | 196 | 275 | 165 | 166 | 60 | 112 / 49 / 36 | 3, 178, 56 |
+
+- **Six visible**: no column scrolls in any row except 693 x 320, where both do (17 pt over). There, four tiles fit without scrolling (t 51).
+- **Notch side**: 844 and 693 with 34 / 47 / 21 give the same sizes as 47 / 34 / 21; only the two insets differ.
+- **Every row**: 2C + D + 16 <= W and at most 1 pt less; D <= H; G >= 94; t >= 50; 50 + G + 6 + tiles <= H when not scrolling.
+- **Counts at 844 x 390 (47 / 34)**: 0 tiles G 315, S 171; 1 tile leading gauge 169, trailing gauge 315, t 140; 2 tiles G 169, t 140; 3 tiles leading 67, trailing 140; 5 tiles leading 51, trailing 80; 7 tiles only leading scrolls; 9 tiles both scroll.
+- **Message** of 48 with six tiles at 844: leading scrolls, trailing does not, no size changes.
+- **Trailing corner**, two pages: full at 844 and 956; no Stop text at 667 and 852; also no Customise at 568 and 693. One page: full at 844, 667 and 693; no Stop text at 568.
+- **Large text** at 844: t 80, both columns scroll, page 2 has 1 column.
+- Zero size gives all sizes >= 0 and does not crash.
+
+### 12.7 Risks and open checks
+iOS code cannot be compiled or run on Windows, and the iOS 26 behaviour below is from knowledge, not tested. Check on a real phone with rotation lock **on** and **off**:
+- Upright, Sideways, Turn round, then each tab: never left sideways with the lock on. This relies on `UIDevice.orientation` not reporting landscape while locked. If it does, always request portrait when leaving a Sideways Dashboard.
+- Launch with Sideways saved, and return from background with a sheet or off-road open.
+- Hiding the tab bar does not reset the Dashboard's state or cause a visible jump.
+- Both notch sides: the corners stay clear of the notch and never touch the dial's curve.
+- While swiping between pages sideways, the dial passes under the pinned corners.
+- Text sizes at 568 and 693 wide: `Start` and `Stop` labels, tile labels on two lines.

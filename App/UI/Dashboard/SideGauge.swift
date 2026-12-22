@@ -1,14 +1,20 @@
 // SideGauge.swift (WP5, DESIGN.md sec. 7). One gauge for any metric.
 // `.card`: 240 degree solid arc with the value centred, unit under it, label at the bottom (coolant / volts).
 // `.tile`: label, value + unit, horizontal scale with threshold notches (secondary tiles).
+// `.compactCard` / `.compactTile`: the same two for the sideways dashboard, sized by `LandscapeFit`.
 // Content height is fixed by the content, never by the space offered, so nothing can collapse.
 // Only the arc / scale redraws per frame; text redraws when the snapshot changes.
 import SwiftUI
 import PIDDecoding
+import ELM327
 import VehicleState
 
 struct SideGauge: View {
-    enum Style { case card, tile }
+    enum Style: Equatable {
+        case card, tile
+        case compactCard(LandscapeFit, height: CGFloat)
+        case compactTile(LandscapeFit, height: CGFloat)
+    }
 
     var key: MetricKey
     var style: Style = .card
@@ -24,14 +30,15 @@ struct SideGauge: View {
     @Environment(\.sweepClock) private var sweepClock
     @Environment(\.heldSnapshot) private var held
     @Environment(\.hudPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var driver = GaugeDriver(timeConstant: 0.6)
     @State private var didLongPress = false
 
     var body: some View {
         let settings = model.settings
-        let info = MetricInfo.info(for: key, settings: settings)
+        let info = resolvedInfo(settings)
         let snap = held ?? model.snapshot
-        let reading = snap.reading(key)
+        let reading = resolvedReading(snap)
         let level = snap.level(for: key).hudSeverity
         let rules = settings.alerts.rules
 
@@ -43,9 +50,13 @@ struct SideGauge: View {
                 switch style {
                 case .card: cardContent(info: info, reading: reading, level: level, rules: rules)
                 case .tile: tileContent(info: info, reading: reading, level: level, rules: rules)
+                case .compactCard(let fit, _):
+                    compactCard(fit: fit, info: info, reading: reading, level: level, rules: rules)
+                case .compactTile(let fit, _):
+                    compactTile(fit: fit, info: info, reading: reading, level: level, rules: rules)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: fixedHeight, alignment: fixedHeight == nil ? .top : .center)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -60,11 +71,176 @@ struct SideGauge: View {
         .accessibilityLabel(info.name)
         .accessibilityValue(accessibilityValue(info: info, reading: reading, level: level))
         .accessibilityHint("Opens details")
+        .modifier(CompactLargeContent(isOn: isCompactCard, title: "\(info.label) \(info.text(reading)) \(info.unit)"))
     }
 
-    private var padding: CGFloat { style == .card ? 12 : 10 }
+    private var padding: CGFloat {
+        switch style {
+        case .card: 12
+        case .tile: 10
+        case .compactCard: 6
+        case .compactTile(let fit, _): fit.tileIsOneRow ? 4 : 2
+        }
+    }
 
-    private var minHeight: CGFloat { (style == .card ? 132 : 112) - padding * 2 }
+    private var minHeight: CGFloat {
+        switch style {
+        case .card: 132 - padding * 2
+        case .tile: 112 - padding * 2
+        case .compactCard(_, let height), .compactTile(_, let height): max(height - padding * 2, 0)
+        }
+    }
+
+    /// nil = as tall as the content (upright styles).
+    private var fixedHeight: CGFloat? {
+        switch style {
+        case .card, .tile: nil
+        case .compactCard, .compactTile: minHeight
+        }
+    }
+
+    // MARK: Sideways styles
+
+    private var isCompact: Bool { fixedHeight != nil }
+
+    private var isCompactCard: Bool {
+        if case .compactCard = style { true } else { false }
+    }
+
+    /// Fuel economy and range are estimates; upright they have their own cards that say so.
+    private var isFuelEstimate: Bool {
+        isCompact && (key == ConsultIIMetrics.fuelEconomy.key || key == ConsultIIMetrics.fuelRange.key)
+    }
+
+    /// Fuel economy switches to L/h at standstill.
+    private var showsLitersPerHour: Bool {
+        guard isCompact, key == ConsultIIMetrics.fuelEconomy.key,
+              case .litersPerHour = model.fuel.display() else { return false }
+        return true
+    }
+
+    private func resolvedInfo(_ settings: AppSettings) -> MetricInfo {
+        var info = MetricInfo.info(for: key, settings: settings)
+        if showsLitersPerHour { info.unit = "L/h" }
+        return info
+    }
+
+    private func resolvedReading(_ snap: VehicleSnapshot) -> Reading {
+        let reading = snap.reading(key)
+        // The range is known from the tank before the car has sent anything.
+        if isCompact, key == ConsultIIMetrics.fuelRange.key, reading.value == nil,
+           let range = model.fuelTank.rangeKm(litersPer100: model.settings.fuelTargetLitersPer100) {
+            return Reading(value: range, date: nil, status: .fresh)
+        }
+        return reading
+    }
+
+    private func compactText(_ info: MetricInfo, _ reading: Reading) -> String {
+        let text = info.text(reading)
+        return isFuelEstimate && text != ReadingFormatter.placeholder ? "\u{2248}\(text)" : text
+    }
+
+    private func compactColor(_ reading: Reading, _ level: HUDSeverity) -> Color {
+        guard reading.status == .fresh else { return palette.stale }
+        return level == .normal ? palette.textPrimary : level.color(palette)
+    }
+
+    /// Arc with the value inside and the label in its bottom opening.
+    private func compactCard(fit: LandscapeFit, info: MetricInfo, reading: Reading, level: HUDSeverity,
+                             rules: [ThresholdRule]) -> some View {
+        let side = CGFloat(fit.gaugeArc)
+        let bands = info.bandsResolved(rules: rules)
+        return ZStack(alignment: .top) {
+            live(info: info, reading: reading) { fraction in
+                SideArc(fraction: fraction, zero: info.zeroFraction, severity: level, bands: bands,
+                        strokeWidth: side * 0.07 + palette.strokeBoost)
+            }
+            .frame(width: side, height: side)
+            VStack(spacing: -2) {
+                Text(compactText(info, reading))
+                    .font(.system(size: fit.sideValueSize, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(compactColor(reading, level))
+                Text(info.unit.isEmpty ? " " : info.unit)
+                    .font(.system(size: fit.sideUnitSize, weight: .medium))
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: side * 0.68, height: side * 0.60)
+            .padding(.top, side * 0.16)
+        }
+        .frame(maxWidth: .infinity)
+        // The arc is open at the bottom: the label sits in that strip.
+        .frame(height: side * 0.92, alignment: .top)
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 4) {
+                severityIcon(level)
+                Text(info.label)
+                    .font(.system(size: fit.sideLabelSize, weight: .semibold))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Color.clear.frame(width: Self.iconSlot, height: 1)
+            }
+        }
+    }
+
+    /// Label and value side by side, or the label on top in narrow columns and at large text sizes.
+    private func compactTile(fit: LandscapeFit, info: MetricInfo, reading: Reading, level: HUDSeverity,
+                             rules: [ThresholdRule]) -> some View {
+        let large = typeSize.isAccessibilitySize
+        let label = HStack(spacing: 4) {
+            Text(info.label)
+                .font(.system(size: large ? 17 : fit.tileLabelSize, weight: .semibold))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(fit.tileIsOneRow || large ? 2 : 1)
+                .minimumScaleFactor(0.75)
+                .multilineTextAlignment(.leading)
+            severityIcon(level)
+        }
+        let value = HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(compactText(info, reading))
+                .font(.system(size: fit.tileValueSize, weight: .semibold).monospacedDigit())
+                .foregroundStyle(compactColor(reading, level))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .layoutPriority(1)
+            if !info.unit.isEmpty {
+                Text(info.unit)
+                    .font(.system(size: fit.tileUnitSize, weight: .medium))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        // An L/h value does not belong on the L/100 km scale.
+        let scaled = showsLitersPerHour ? Reading(value: nil, date: nil, status: .missing) : reading
+        return ZStack(alignment: .bottom) {
+            Group {
+                if fit.tileIsOneRow {
+                    HStack(spacing: 4) {
+                        label
+                        Spacer(minLength: 0)
+                        value.layoutPriority(1)
+                    }
+                    .padding(.bottom, 4)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        label
+                        value.layoutPriority(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 3)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            live(info: info, reading: scaled) { fraction in
+                HUDLinearScale(fraction: fraction, zero: info.zeroFraction, height: 3, tint: level.color(palette))
+            }
+            .overlay { ScaleNotches(marks: info.thresholdMarks(rules: rules)) }
+        }
+        .padding(.horizontal, 8)
+    }
 
     // MARK: Card (coolant / volts)
 
@@ -205,10 +381,25 @@ struct SideGauge: View {
 
     private func accessibilityValue(info: MetricInfo, reading: Reading, level: HUDSeverity) -> String {
         var s = info.spoken(reading)
+        if isFuelEstimate, reading.value != nil { s = "about \(s)" }
         if reading.status == .unsupported { s = "Not supported by this vehicle" }
         else if reading.status == .stale { s += ", stale" }
         if level != .normal { s += ", \(level.spoken)" }
         return s
+    }
+}
+
+/// The sideways gauges keep fixed text sizes, so large text shows them enlarged on touch and hold.
+private struct CompactLargeContent: ViewModifier {
+    var isOn: Bool
+    var title: String
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.accessibilityShowsLargeContentViewer { Text(title) }
+        } else {
+            content
+        }
     }
 }
 
@@ -219,6 +410,8 @@ private struct SideArc: View {
     var zero: Double?
     var severity: HUDSeverity
     var bands: [ArcBand]
+    /// nil = the upright width.
+    var strokeWidth: CGFloat? = nil
     @Environment(\.hudPalette) private var palette
 
     private static let start = 150.0
@@ -230,8 +423,9 @@ private struct SideArc: View {
         let zero = zero
         let severity = severity
         let bands = bands
+        let strokeWidth = strokeWidth
         Canvas { ctx, size in
-            let width = 8 + palette.strokeBoost
+            let width = strokeWidth ?? (8 + palette.strokeBoost)
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             // 6 pt outside the arc is always kept for the bands.
             let radius = max(min(size.width, size.height) / 2 - 6 - width / 2, 1)

@@ -12,11 +12,27 @@ struct WidgetEditBar: View {
     var onMainPage: () -> Void
     var onOffRoad: () -> Void
     var onRemovePage: () -> Void
+    /// Sideways: only the buttons, without notes and without the pinned background.
+    var compact = false
 
     @Environment(\.hudPalette) private var palette
     private var isFull: Bool { count >= DashboardPage.maxWidgets }
 
     var body: some View {
+        if compact {
+            HStack(spacing: 8) {
+                doneButton
+                addButton(fillsWidth: false)
+                optionsMenu
+            }
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        } else {
+            pinnedBar
+        }
+    }
+
+    private var pinnedBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let roundSeconds {
                 HUDNote("Many widgets: values update about every \(max(Int(roundSeconds.rounded()), 1)) s.",
@@ -28,27 +44,39 @@ struct WidgetEditBar: View {
                     .foregroundStyle(palette.textSecondary)
             }
             HStack(spacing: 8) {
-                Button("Add widget", action: onAdd)
-                    .buttonStyle(HUDPrimaryButtonStyle(fillsWidth: true))
-                    .disabled(isFull)
-                Button("Done", action: onDone)
-                    .buttonStyle(HUDGlassButtonStyle(fillsWidth: false))
-                Menu {
-                    Button("Use starter set", systemImage: "square.grid.2x2", action: onStarterSet)
-                    Button("Go to main page", systemImage: "gauge.with.dots.needle.67percent", action: onMainPage)
-                    Button("Off-road", systemImage: "mountain.2", action: onOffRoad)
-                    Button("Remove page", systemImage: "trash", role: .destructive, action: onRemovePage)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: HUDTheme.minTouch, height: HUDTheme.minTouch)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Page options")
+                addButton(fillsWidth: true)
+                doneButton
+                optionsMenu
             }
         }
         .hudPinnedBar()
+    }
+
+    private func addButton(fillsWidth: Bool) -> some View {
+        Button("Add widget", action: onAdd)
+            .buttonStyle(HUDPrimaryButtonStyle(fillsWidth: fillsWidth))
+            .disabled(isFull)
+    }
+
+    private var doneButton: some View {
+        Button("Done", action: onDone)
+            .buttonStyle(HUDGlassButtonStyle(fillsWidth: false))
+    }
+
+    private var optionsMenu: some View {
+        Menu {
+            Button("Use starter set", systemImage: "square.grid.2x2", action: onStarterSet)
+            Button("Go to main page", systemImage: "gauge.with.dots.needle.67percent", action: onMainPage)
+            Button("Off-road", systemImage: "mountain.2", action: onOffRoad)
+            Button("Remove page", systemImage: "trash", role: .destructive, action: onRemovePage)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .frame(width: HUDTheme.minTouch, height: HUDTheme.minTouch)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Page options")
     }
 }
 

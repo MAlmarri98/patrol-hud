@@ -6,8 +6,17 @@ import ELM327
 import PIDDecoding
 import VehicleState
 
+/// Type sizes the sideways layout works out itself. nil on the gauge = the upright sizes.
+struct HeroTypeSizes: Equatable, Sendable {
+    var speed: CGFloat
+    var unit: CGFloat
+    var rpm: CGFloat
+    var numeral: CGFloat
+}
+
 struct RPMArcGauge: View {
     var landscape: Bool = false
+    var sizes: HeroTypeSizes? = nil
     /// Smoothed speed digits, shared with the compact header.
     var speedDriver: SpeedReadoutDriver
     var onSelect: (MetricKey) -> Void = { _ in }
@@ -41,7 +50,8 @@ struct RPMArcGauge: View {
                     let sweep = sweepClock?.frame(at: tl.date, delay: 0, reduceMotion: reduceMotion)
                     HeroDialFace(spec: HeroDialSpec(
                         maxRPM: maxRPM, redlineRPM: redline, palette: palette,
-                        ridge: ridgeProgress(live: live, sweep: sweep), tickOpacity: sweep?.tickOpacity ?? 1))
+                        ridge: ridgeProgress(live: live, sweep: sweep), tickOpacity: sweep?.tickOpacity ?? 1,
+                        numeralSize: sizes?.numeral))
                         .equatable()
                 }
                 TimelineView(.animation(paused: held != nil)) { tl in
@@ -110,13 +120,13 @@ struct RPMArcGauge: View {
                              rpmText: String, fresh: Bool, level: HUDSeverity) -> some View {
         let signSize = max(side * 0.11, 28)
         let slot = signSize + 4
-        let rpmSize = min(24, side * 0.075)
+        let rpmSize = sizes?.rpm ?? min(24, side * 0.075)
         let isOver = digitColor == palette.crit
         let midX = size.width / 2
         let top = (size.height - side) / 2
         return ZStack {
             Text(digits)
-                .font(HUDTheme.numeral(size: HUDTheme.heroSpeedSize(side: side, landscape: landscape)))
+                .font(HUDTheme.numeral(size: sizes?.speed ?? HUDTheme.heroSpeedSize(side: side, landscape: landscape)))
                 .foregroundStyle(digitColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -129,7 +139,7 @@ struct RPMArcGauge: View {
                     .opacity(isOver ? 1 : 0)
                     .frame(width: slot, alignment: .trailing)
                 Text("km/h")
-                    .font(HUDTheme.unitFont)
+                    .font(sizes.map { Font.system(size: $0.unit, weight: .medium) } ?? HUDTheme.unitFont)
                     .foregroundStyle(palette.textSecondary)
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .lineLimit(1)
@@ -169,6 +179,8 @@ private struct HeroDialSpec: Sendable, Equatable {
     var palette: HUDPalette
     var ridge: Double
     var tickOpacity: Double
+    /// nil = follows the dial size.
+    var numeralSize: CGFloat?
 }
 
 private struct HeroDialFace: View, Equatable {
@@ -271,7 +283,9 @@ private enum HeroDialRenderer {
         guard spec.tickOpacity > 0.01 else { return }
         var majors = Path()
         var minors = Path()
-        let numeralSize = min(13, max(10, g.side * 0.045))
+        let numeralSize = spec.numeralSize ?? min(13, max(10, g.side * 0.045))
+        // Larger numerals move in so they stay clear of the ticks.
+        let numeralInset = 19 + max(numeralSize - 13, 0) * 0.5
         var v = 0.0
         while v <= spec.maxRPM + 0.5 {
             let f = v / spec.maxRPM
@@ -283,7 +297,7 @@ private enum HeroDialRenderer {
                 let color = red < 1 && f >= red - 0.0001 ? palette.textPrimary : palette.textSecondary
                 ctx.draw(Text(String(Int(v / 1000))).font(HUDTheme.numeral(size: numeralSize))
                             .foregroundStyle(color.opacity(spec.tickOpacity)),
-                         at: g.point(outer - 19, a), anchor: .center)
+                         at: g.point(outer - numeralInset, a), anchor: .center)
             } else if g.side >= 280 {
                 minors.move(to: g.point(outer, a))
                 minors.addLine(to: g.point(outer - 5, a))

@@ -10,6 +10,8 @@ struct GraphWidget: View {
     var sample: WidgetSample
     var isWide: Bool
     var isActive: Bool
+    /// Sideways: the plot takes the height left in the card.
+    var fillsHeight = false
     var onSummary: (String) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
@@ -69,6 +71,8 @@ struct GraphWidget: View {
         }
     }
 
+    private var plotHeight: CGFloat { isWide ? 112 : 64 }
+
     private var plot: some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
@@ -83,7 +87,8 @@ struct GraphWidget: View {
                     }
                 }
             }
-            .frame(height: isWide ? 112 : 64)
+            .frame(minHeight: fillsHeight ? 24 : plotHeight, idealHeight: fillsHeight ? 24 : plotHeight,
+                   maxHeight: fillsHeight ? .infinity : plotHeight)
             if isWide {
                 HStack {
                     Text("-\(span.rawValue) min")

@@ -4,6 +4,20 @@ import PIDDecoding
 import ELM327
 import VehicleState
 
+/// Sizes of one card on the sideways page (DESIGN 16.8).
+struct WidgetCardFit: Equatable {
+    let height: CGFloat
+    let valueSize: CGFloat
+    /// Side of the square round-gauge arc; 0.92 of it plus the padding is the card height.
+    let arc: CGFloat
+
+    init(_ fit: LandscapeFit) {
+        height = fit.pageTwoCardHeight
+        valueSize = fit.pageTwoValueSize
+        arc = CGFloat(max(LandscapeFit.arc(width: fit.pageTwoCardWidth, height: fit.pageTwoCardHeight), 0))
+    }
+}
+
 struct WidgetCard: View {
     var widget: DashboardWidget
     var isWide: Bool
@@ -15,6 +29,7 @@ struct WidgetCard: View {
     var canMoveLater: Bool
     var actions: Actions
     var drag: AnyGesture<DragGesture.Value>
+    var fit: WidgetCardFit? = nil
 
     struct Actions {
         var select: (MetricKey) -> Void
@@ -35,16 +50,21 @@ struct WidgetCard: View {
     @State private var asksUnavailable = false
     @State private var didLongPress = false
 
+    private var padding: CGFloat {
+        guard fit != nil else { return HUDTheme.cardPadding }
+        return widget.style == .gauge ? 6 : 10
+    }
+
     var body: some View {
         let sample = held.sample(for: widget.source, isActive: isActive) { WidgetSample.read(widget.source, model: model) }
         VStack(alignment: .leading, spacing: 4) {
             if isEditing { editStrip(sample) }
-            WidgetContent(widget: widget, sample: sample, isActive: isActive, isWide: isWide) { text in
+            WidgetContent(widget: widget, sample: sample, isActive: isActive, isWide: isWide, fit: fit) { text in
                 if graphSummary != text { graphSummary = text }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .hudCard(severity: sample.severity)
+        .hudCard(padding: padding, severity: sample.severity)
         .overlay {
             if isEditing {
                 RoundedRectangle(cornerRadius: HUDTheme.cardRadius, style: .continuous)
@@ -95,8 +115,8 @@ struct WidgetCard: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(drag)
         }
-        .padding(.horizontal, -10)
-        .padding(.top, -10)
+        .padding(.horizontal, 4 - padding)
+        .padding(.top, 4 - padding)
     }
 
     private func spoken(_ sample: WidgetSample) -> String {
