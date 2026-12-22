@@ -394,9 +394,18 @@ public actor ConsultIISession {
     private var timedLast: [UInt16: Date] = [:]
     /// Once ids already attempted this session (not polled again).
     private var onceDone: Set<UInt16> = []
+    /// Ids behind graphs that are not on screen: at most one read between cycles, <= 0.5 requests/s in total.
+    private var backgroundIDs: [UInt16] = []
+    private var backgroundLast: [UInt16: Date] = [:]
+    private var backgroundLastAny: Date?
+    /// Ids the ECU rejected, and unanswered tries per id, while the id never gave a value in this session.
+    private var rejectedIDs: Set<UInt16> = []
+    private var silentTries: [UInt16: Int] = [:]
+    /// Completion times of the answered requests of the last `rateWindow` seconds.
+    private var completions: [Date] = []
     private var orderedIDs: [UInt16] {
         var ids = fastIDs + slowIDs
-        for id in timedIDs + onceIDs where !ids.contains(id) { ids.append(id) }
+        for id in timedIDs + onceIDs + backgroundIDs where !ids.contains(id) { ids.append(id) }
         return ids
     }
     private let requestTimeout: Duration
@@ -444,6 +453,11 @@ public actor ConsultIISession {
         guard runTask == nil else { return }
         rowsByID = Self.freshRows(orderedIDs)
         onceDone = []
+        backgroundLast = [:]
+        backgroundLastAny = nil
+        rejectedIDs = []
+        silentTries = [:]
+        completions = []
         updatesCont.yield(snapshot())
         setState(.connecting)
         runTask = Task { await self.run() }
@@ -459,16 +473,47 @@ public actor ConsultIISession {
     /// Replaces the poll lists (takes effect from the next cycle). New ids get fresh rows; existing rows are kept.
     /// `once` nil keeps the current once list; once ids already read are not read again.
     /// `timed` ids are read right away and then every 5 s, whatever the cycle length.
-    public func setPollIDs(fast: [UInt16], slow: [UInt16], once: [UInt16]? = nil, timed: [UInt16] = []) {
+    /// `background` ids are read rarely (see `backgroundInterval`); calling this again does not make them due.
+    public func setPollIDs(fast: [UInt16], slow: [UInt16], once: [UInt16]? = nil, timed: [UInt16] = [],
+                           background: [UInt16] = []) {
+        backgroundIDs = background
         fastIDs = fast
         slowIDs = slow
         timedIDs = timed
         timedLast = [:]
         if let once { onceIDs = once }
-        for id in fast + slow + timed + onceIDs where rowsByID[id] == nil {
+        for id in fast + slow + timed + onceIDs + background where rowsByID[id] == nil {
             let c = ConsultIICandidates.candidate(for: id)
             rowsByID[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit, confidence: c.confidence)
         }
+    }
+
+    public static let maxSilentTries = 3
+    public static let rateWindow: TimeInterval = 10
+
+    /// Seconds between two reads of the same background id: at most 0.5 requests/s for all of them together.
+    public static func backgroundInterval(count: Int) -> TimeInterval { TimeInterval(max(10, 2 * count)) }
+
+    /// The background id to read now, or nil. Reads are spread evenly; the id read longest ago goes first.
+    public static func backgroundDue(ids: [UInt16], lastRead: [UInt16: Date], lastAny: Date?, now: Date) -> UInt16? {
+        guard !ids.isEmpty else { return nil }
+        let spacing = backgroundInterval(count: ids.count) / Double(ids.count)
+        if let lastAny, now.timeIntervalSince(lastAny) < spacing { return nil }
+        return ids.first { lastRead[$0] == nil } ?? ids.min { lastRead[$0]! < lastRead[$1]! }
+    }
+
+    /// Ids that never gave a value in this session and were rejected or stayed silent `maxSilentTries` times.
+    public func refusedIDs() -> Set<UInt16> {
+        rejectedIDs.union(silentTries.filter { $0.value >= Self.maxSilentTries }.keys)
+    }
+
+    /// Answered requests per second over the last 10 s. Nil until 2 s were measured.
+    public func requestRate() -> Double? {
+        let now = time.now()
+        let recent = completions.filter { now.timeIntervalSince($0) <= Self.rateWindow }
+        guard let first = recent.first, recent.count > 1 else { return nil }
+        let span = now.timeIntervalSince(first)
+        return span >= 2 ? Double(recent.count) / span : nil
     }
 
     /// Current poll lists (fast, slow).
@@ -646,12 +691,51 @@ public actor ConsultIISession {
             for id in ids {
                 try Task.checkCancellation()
                 let raw = try await exchange(Self.pollCommand(id), timeout: requestTimeout)
-                if apply(id: id, raw: raw) { failures = 0 } else { failures += 1 }
+                let answered = apply(id: id, raw: raw)
+                noteReply(id: id, answered: answered, linkWasUp: failures == 0)
+                if answered { failures = 0 } else { failures += 1 }
                 if failures >= Self.maxConsecutiveFailures {
                     throw Stop.failed("Lost ECU connection (\(failures) requests without a reply)")
                 }
             }
+            try await pollBackground(linkIsUp: failures == 0)
             cycle += 1
+        }
+    }
+
+    /// At most one background read per cycle. A silent background id never counts as a lost connection.
+    private func pollBackground(linkIsUp: Bool) async throws {
+        let refused = refusedIDs()
+        let ids = backgroundIDs.filter { !refused.contains($0) }
+        let now = time.now()
+        guard linkIsUp, let id = Self.backgroundDue(ids: ids, lastRead: backgroundLast, lastAny: backgroundLastAny,
+                                                    now: now) else { return }
+        backgroundLast[id] = now
+        // Count from the planned time, not the slightly later cycle, so reads do not drift apart.
+        let spacing = Self.backgroundInterval(count: ids.count) / Double(ids.count)
+        let planned = backgroundLastAny.map { $0.addingTimeInterval(spacing) } ?? now
+        backgroundLastAny = now.timeIntervalSince(planned) < spacing ? planned : now
+        let raw = try await exchange(Self.pollCommand(id), timeout: requestTimeout)
+        noteReply(id: id, answered: apply(id: id, raw: raw), linkWasUp: true)
+    }
+
+    /// Request rate and refused bookkeeping. Silence only counts against an id while the link works.
+    private func noteReply(id: UInt16, answered: Bool, linkWasUp: Bool) {
+        if answered {
+            let now = time.now()
+            completions.append(now)
+            if let old = completions.first, now.timeIntervalSince(old) > Self.rateWindow {
+                completions.removeAll { now.timeIntervalSince($0) > Self.rateWindow }
+            }
+        }
+        guard let row = rowsByID[id] else { return }
+        if row.sampleCount > 0 {
+            rejectedIDs.remove(id)
+            silentTries[id] = nil
+        } else if row.status == "rejected" {
+            rejectedIDs.insert(id)
+        } else if !answered, linkWasUp {
+            silentTries[id, default: 0] += 1
         }
     }
 

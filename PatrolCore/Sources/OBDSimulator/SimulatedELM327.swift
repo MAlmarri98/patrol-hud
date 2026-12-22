@@ -359,7 +359,8 @@ public actor SimulatedELM327: OBDTransport {
                 guard let map = bitmap(base: pid) else { return nil }
                 return [[0x41, pid] + map]
             }
-            guard SimModel.supportedPIDs.contains(pid) || (pid == 0x42 && options.supportsPID42),
+            guard SimModel.supportedPIDs.contains(pid) || pid == 0x42,
+                  pid < 0x40 || options.supportsPID42,
                   let data = SimModel.data(pid: pid, physical())
             else { return nil }
             return [[0x41, pid] + data]

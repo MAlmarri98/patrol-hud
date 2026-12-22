@@ -2,6 +2,41 @@
 
 Newest first. Format: date, change, reason, found by.
 
+## 2026-12-22: Conformance review of the off-road screen and second page (architect)
+- **Changed (accepted):** the pager uses `.viewAligned(limitBehavior: .always)`, not `.paging`.
+  - Why: page steps stay right with the side safe areas in landscape.
+  - Found by: developer D.
+- **Changed (accepted):** `RPMArcGauge`, `SideGauge` and `CompactHeroHeader` read an optional `heldSnapshot`, which freezes page 1 while it is hidden.
+  - Why: the hidden page must not redraw. The default is nil, which keeps page 1 on live data as before.
+  - Found by: developer D.
+- **Changed (accepted):** `OffRoadDemo.gravity` takes the orientation, and `OffRoadDemo.compass` was added.
+  - Why: without the orientation, landscape demo reads as a 90 degree roll; without a compass there is no heading while parked.
+  - Found by: developer A.
+- **Changed:** the demo simulator also answers MAP, barometer and oil temperature.
+  - Why: the oil temperature and boost widgets had no demo data.
+  - Found by: developer B (gap), architect (fix and test).
+- **Changed:** `PhoneSensors` clears its live values when the last consumer stops.
+  - Why: the last values stayed and counted as fresh, so graphs drew a flat line while page 2 was hidden instead of a gap.
+  - Found by: architect.
+- **Status:** PatrolCore tests pass locally. The iOS code was reviewed by reading only; the first CI run must confirm it compiles.
+
+## 2026-12-22: Off-road screen and second dashboard page planned (architect)
+- **Decided:** PLAN section 11 adds both features, split over four developers with no shared files.
+  - Why: the client asked for an off-road screen and a second page with a free choice of data and style.
+  - Found by: client request.
+- **Decided:** Off-road opens from the Trips toolbar, not from a sixth tab.
+  - Why: iOS moves tabs after the fourth into "More" when there are six, which would hide Settings.
+  - Found by: ui-ux-designer, architect.
+- **Decided:** the second page is stored in a new optional `extraPages` array; page 1 stays in `layout`.
+  - Why: saved layouts load unchanged, and more pages need no migration.
+  - Found by: architect.
+- **Decided:** on the Patrol, polling follows the visible page. Page 1 keeps its exact plan; graphs of the hidden page add at most 0.5 requests per second in total. OBD vehicles get no extra requests.
+  - Why: RPM and speed must not slow down.
+  - Found by: architect.
+- **Decided:** roll, pitch and other phone graphs record only while a screen that uses the phone sensors is visible.
+  - Why: the sensors must be off otherwise. DESIGN 14 describes history for hidden pages; this is the exception.
+  - Found by: architect.
+
 ## 2026-12-22: Conformance review of the Ridge redesign (architect)
 - **Changed:** the phone UI follows the "Ridge" DESIGN.md: a solid tapered RPM arc instead of a segmented one, plus shared components in `Shared/HUDKit` and `App/UI/Components`. PLAN 4.3 has been updated.
   - Found by: ui-ux-designer (design), developer (build).

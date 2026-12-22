@@ -9,6 +9,10 @@ struct TripListView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var refs: [TripSummaryRef] = []
     @State private var loadError: String?
+    @State private var width: CGFloat = 0
+
+    /// Two titled links and Edit need a Pro Max width at normal text sizes.
+    private var fitsBothTitles: Bool { width >= 430 && typeSize <= .large }
 
     var body: some View {
         NavigationStack {
@@ -36,6 +40,7 @@ struct TripListView: View {
                 }
             }
             .background(palette.bg)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .navigationTitle("Trips")
             .navigationDestination(for: UUID.self) { id in
                 if let ref = refs.first(where: { $0.id == id }) { TripDetailView(ref: ref) }
@@ -44,6 +49,12 @@ struct TripListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink { AccelerationTestView() } label: {
                         Label("Acceleration test", systemImage: "stopwatch").labelStyle(.titleAndIcon)
+                    }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink { OffRoadView() } label: {
+                        let label = Label("Off-road", systemImage: "mountain.2.fill")
+                        if fitsBothTitles { label.labelStyle(.titleAndIcon) } else { label.labelStyle(.iconOnly) }
                     }
                 }
                 if !refs.isEmpty { ToolbarItem(placement: .topBarTrailing) { EditButton() } }

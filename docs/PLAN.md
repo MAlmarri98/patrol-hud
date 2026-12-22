@@ -565,3 +565,233 @@ App/PatrolHUD-CarPlay.entitlements          com.apple.developer.carplay-driving-
 - CarPlay App Review risk: the read-only Faults tab could be read as a "maintenance feature" under the driving-task rules. If Apple objects, drop the Faults tab (builder change only).
 - DESIGN section 14 says alert-state changes refresh "immediately"; the code and this plan keep the strict 10 s gate with no bypass. DESIGN wording to be aligned by ui-ux-designer.
 - Untestable without hardware: real adapter discovery, K-line timing on the Patrol, which PIDs the real ECU supports, state restoration, Live Activity in a real CarPlay dashboard, and CarPlay Phase B (needs the entitlement plus a Mac/CarPlay Simulator).
+
+## 11. Off-road screen and second dashboard page (2026-12-22) `built`
+The iOS code has not been compiled yet; the first CI run must confirm it. Changes from the approved plan are marked `changed`.
+
+Visuals, wording and component names: DESIGN sections 13-15. This section owns logic, files, data and polling. Page 1 must stay exactly as it is.
+
+### 11.1 Placement
+- **Off-road**: `NavigationLink` in the Trips toolbar beside "Acceleration test" (`TripListView`). A sixth tab would push Settings into iOS "More". Second link in the page 2 edit menu.
+- **Page 2 ("My page")**: opt-in from the existing Gauges sheet. Swipe sideways below the pinned status row and alert banner.
+
+### 11.2 Owners (no file has two owners)
+| Dev | New files | Edits |
+|---|---|---|
+| **A** core off-road | `PatrolCore/Sources/VehicleState/OffRoadAttitude.swift`, `OffRoadHeading.swift`, `OffRoadEngine.swift`, `OffRoadDemo.swift`; `Tests/VehicleStateTests/OffRoadTests.swift` | none |
+| **B** core page 2 + model wiring | `PatrolCore/Sources/VehicleState/DashboardPage.swift`, `WidgetCatalogue.swift`, `HistoryBuffer.swift`, `DashboardPollPlanner.swift`; `App/AppModel+DashboardPages.swift`; `Tests/VehicleStateTests/{DashboardPageTests,HistoryBufferTests,DashboardPollPlannerTests}.swift`, `Tests/ELM327Tests/ConsultBackgroundPollTests.swift` | `AppSettings.swift`, `ConsultIILive.swift`, `App/AppModel.swift` |
+| **C** app off-road | `App/Services/PhoneSensors.swift`; `App/UI/OffRoad/{OffRoadView,OffRoadWarningSheet,TiltInstrument,VehicleShapes}.swift` | `TripListView.swift`, `App/PatrolHUD-Info.plist` |
+| **D** page 2 UI | `App/UI/Dashboard/Pages/{DashboardPager,DashboardPageDots,WidgetPageView,WidgetGrid,WidgetCard,WidgetStyles,GraphWidget,WidgetEditBar,WidgetDataPicker,WidgetStyleEditor,WidgetSourceInfo}.swift` | `DashboardView.swift`, `GaugePicker/GaugePickerSheet.swift` |
+
+**Order**: step 0, A, B and C first land the public signatures below as compiling stubs (missing values, empty lists); then all four work in parallel. Signatures are abbreviated: grouped properties and unmarked members are `public` in PatrolCore. `WidgetStyles` holds the number, bar and gauge widgets, `WidgetGrid` the empty state, `WidgetEditBar` the undo bar, `VehicleShapes` the rear and side shapes. `ConsultIIMetrics`, `LayoutRepair`, `PollScheduler`, `OBDSession`, `CoreTypes`, `SpeedLimitService` and `App/Acceleration/*` are not edited. `project.yml` needs no change.
+
+### 11.3 Off-road logic (A; Foundation only)
+```swift
+public struct Vector3: Sendable, Equatable, Codable { public var x, y, z: Double }
+public enum MountOrientation: String, Sendable, Codable, CaseIterable { case portrait, landscapeLeft, landscapeRight } // UIInterfaceOrientation names
+public struct Attitude: Sendable, Equatable { public var rollDegrees, pitchDegrees: Double }
+public enum OffRoadAttitude {
+    static func screenVector(_ device: Vector3, _ o: MountOrientation) -> Vector3
+    static func attitude(gravity: Vector3, level: Vector3) -> Attitude?      // both in screen axes
+    static func defaultLevel(for gravity: Vector3, wasFlat: Bool) -> (level: Vector3, isFlat: Bool)
+}
+public struct GravityFilter { mutating func add(_ g: Vector3, at: Date) -> Vector3; mutating func reset() }  // tau 0.5 s
+public struct HeldDegree { mutating func show(_ value: Double?) -> Int? }   // keeps the shown digit until the value is 0.6 away; nil clears
+public struct TiltMax: Sendable, Equatable { public var left, right, up, down: Double; mutating func add(_ a: Attitude) }
+public struct OffRoadConfig: Sendable, Equatable, Codable {
+    public var levels: [String: StoredLevel]          // MountOrientation.rawValue
+    public var warning: TiltWarning                   // enabled = false, roll = 25, pitch = 25 (5...45, step 5)
+}
+public struct StoredLevel: Sendable, Equatable, Codable { public var gravity: Vector3; public var date: Date }
+public enum LevelState: Sendable, Equatable { case notSet, set(Date), capturing, phoneMoved }
+public enum LevelResult: Sendable, Equatable { case saved, moving, notSteady }
+public struct PhoneLocation: Sendable, Equatable { date, speedMps, speedAccuracy, courseDegrees, courseAccuracy, altitudeMeters, verticalAccuracy } // raw CLLocation values
+public struct PhoneCompass: Sendable, Equatable { date, trueHeading, accuracy }                                                               // raw CLHeading values
+public struct HeadingResult: Sendable, Equatable { public var degrees: Double; public var source: Source; public var isInaccurate: Bool; enum Source { case gps, compass } }
+public struct OffRoadHeading { mutating func resolve(location: PhoneLocation?, compass: PhoneCompass?, now: Date) -> HeadingResult?; static func cardinal(_ degrees: Double) -> String }
+public struct PhoneReadings: Sendable, Equatable {    // nil = "--"
+    public var attitude: Attitude?; heading: HeadingResult?; altitudeMeters, gpsSpeedKmh: Double?
+    public var level: LevelState; max: TiltMax; rollWarning, pitchWarning: Bool; isSimulated: Bool
+}
+public struct OffRoadEngine: Sendable {
+    public var config: OffRoadConfig
+    public init(config: OffRoadConfig)
+    public mutating func setOrientation(_ o: MountOrientation)
+    public mutating func add(gravity: Vector3, at: Date); add(location: PhoneLocation); add(compass: PhoneCompass)
+    public mutating func beginLevel(at: Date); finishLevel(at: Date, vehicleSpeedKmh: Double?) -> LevelResult
+    public mutating func resetLevel(); resetMax() -> TiltMax; restoreMax(_: TiltMax)      // returned value is for Undo
+    public func readings(at now: Date) -> PhoneReadings
+}
+public enum OffRoadDemo {                                                                    // changed
+    static func gravity(at t: TimeInterval, orientation: MountOrientation = .portrait) -> Vector3
+    static func location(at: Date, start: Date) -> PhoneLocation; static func compass(at: Date, start: Date) -> PhoneCompass
+}
+```
+**Axes.** Input is `CMDeviceMotion.gravity` (G, device axes; upright portrait = (0,-1,0), flat face up = (0,0,-1)). Screen axes (right, up, toward the viewer), viewer = driver looking forward:
+- portrait `(x, y, z)`; interface landscapeRight (top of phone to the left) `(-y, x, z)`; interface landscapeLeft `(y, -x, z)`.
+
+**Angles.** `u = -level` (unit); `r = normalise(X - (X·u)u)` with X = (1,0,0); `b = r × u`. Return nil if `|X - (X·u)u| < 0.3`. Then for current gravity g:
+- `roll = atan2(g·r, -g·u)`: **positive = right side low**. `pitch = asin(clamp(g·b))`: **positive = nose up**.
+- `defaultLevel` (nothing stored): flat `(0,0,-1)` when `g.z < -0.9`, kept until `g.z > -0.7`, else upright `(0,-1,0)`. The same maths covers portrait, both landscapes, leaned back and flat.
+- Limit: the phone must face straight back. A mount turned toward the driver mixes roll and pitch. State this in the footnote; do not hide it.
+
+**Rules**
+- Filter: `alpha = 1 - exp(-dt/0.5)` on the vector, then normalise. Restart from the raw value after a gap over 1 s or an orientation change. No gravity for 1 s: attitude nil.
+- Level: average 1 s, at least 20 samples, all within 2° of the mean, else `.notSteady`. `.moving` if vehicle speed (or GPS speed) is over 3 km/h; unknown speed is allowed; no motion data = `.notSteady`. Stored per orientation. Set or reset clears max. Filtered gravity over 60° from the stored level: `.phoneMoved`, attitude nil, no max or warning.
+- Max is taken from filtered values, session only, not while capturing.
+- Warning on at `abs(angle) >= limit`, off below `limit - 2`. Off by default; never a vehicle limit.
+- Heading: GPS course when speed enters 8 km/h, kept until below 5, with course >= 0, courseAccuracy 0...20° and fix age <= 3 s. Else compass with trueHeading >= 0 and accuracy >= 0; `isInaccurate` when accuracy > 20°. Else nil. Never show magnetic heading as true.
+- GPS speed: speed >= 0, speedAccuracy >= 0, age <= 3 s. Altitude: verticalAccuracy 0<...50 m, age <= 10 s; always labelled approximate.
+
+### 11.4 Phone sensor service and screen (C)
+```swift
+@MainActor @Observable final class PhoneSensors: NSObject {
+    enum Consumer: Hashable { case offRoad, widgets }
+    struct Needs: OptionSet { motion, location, compass }
+    private(set) var readings: PhoneReadings
+    private(set) var isMotionAvailable: Bool; private(set) var isLocationDenied: Bool
+    var isDemo: Bool                                          // set by AppModel
+    func start(_ c: Consumer, needs: Needs); func stop(_ c: Consumer)
+    func setOrientation(_ o: UIInterfaceOrientation)
+    func setLevel(vehicleSpeedKmh: Double?) async -> LevelResult
+    func resetLevel(); func resetMax() -> TiltMax; func restoreMax(_: TiltMax)
+    var warning: TiltWarning { get set }
+}
+```
+- Hardware runs only for the union of needs of current consumers, and stops when there are none or the app is in the background; it resumes in the foreground. Consumers start in `onAppear`, stop in `onDisappear`; both calls are idempotent.
+- CoreMotion `deviceMotion` at 30 Hz, read as gravity only. `readings` is published at most 15 Hz. Own `CLLocationManager` (`BestForNavigation`, `distanceFilter` none), pattern of `AccelerationGPS`; set `headingOrientation` with the screen (interface landscapeRight = device `.landscapeLeft`).
+- Config is stored as JSON in `UserDefaults` key `offRoad.config`, not in `AppSettings`. Undecodable = defaults.
+- Demo: when `isDemo`, feed `OffRoadDemo` through the same engine, start no hardware, `isSimulated = true`, tag "DEMO". No car and not demo: real sensors. No motion hardware: `--`.
+- `changed`: when the last consumer stops, the live values and warnings in `readings` are cleared to nil, so a stopped sensor never looks fresh. Level and max stay.
+- Vehicle speed row comes from `snapshot.reading(.standard(.speed))`, only when fresh.
+- Info.plist: add `NSMotionUsageDescription` ("Used to show how far the vehicle is tilted on the off-road screen."). Extend the location text with "and to show speed, heading and altitude off-road".
+
+### 11.5 Page and widget model (B)
+```swift
+public enum WidgetSource: Hashable, Sendable, Codable {        // coded as one string `id`
+    case metric(MetricKey)                                     // "std.coolant", "custom.<uuid>" (Consult extras and HP, fuel economy, used, range keep their keys)
+    case fuelRate                                              // "car.fuelRate", L/h
+    case trip(TripValue)                                       // "trip.distance|duration|fuelUsed|average"
+    case phone(PhoneValue)                                     // "phone.speed|altitude|heading|roll|pitch"
+    case unknown(String)                                       // kept as is, shown as unavailable
+    public var id: String { get }; public init(id: String)
+}
+public enum WidgetStyle: String { case number, bar, gauge, graph }     // unknown -> number
+public enum WidgetSize: String { case half, full }                     // unknown -> half
+public enum GraphSpan: Int { case one = 1, five = 5, fifteen = 15 }    // unknown -> five
+public struct DashboardWidget: Identifiable { public let id: UUID; public var source; style; size; span }
+public struct DashboardPage: Identifiable { public let id: UUID; public var widgets: [DashboardWidget]; static let maxWidgets = 12 }
+// AppSettings: public var extraPages: [DashboardPage] = []    static let maxExtraPages = 1
+```
+All are `Codable, Sendable, Equatable`. **Storage**: page 1 stays in `layout` / `protocolLayouts`. `extraPages` is a new optional key: missing or unreadable = `[]`, and one bad widget is skipped without losing the others. It is an array, so more pages need no migration. It is shared by all vehicle profiles; `reconcilingLayout` never touches it, so Patrol widgets survive a switch to the E63 and back.
+
+```swift
+public enum WidgetGroup: CaseIterable { case driving, engine, fuel, air, temperatures, electrical, phone, custom }
+public enum SourceAvailability: Sendable { case available, unknown, unavailable }     // unknown = not connected yet
+public struct CatalogueEntry: Sendable, Equatable { public var source: WidgetSource; name, label, unit: String }
+public enum WidgetCatalogue {
+    static func sources(profile: VehicleProtocol, customPIDs: [UUID]) -> [WidgetSource]
+    static func group(of: WidgetSource) -> WidgetGroup
+    static func availability(_: WidgetSource, profile: VehicleProtocol, isConnected: Bool, supported: Set<MetricKey>, refused: Set<MetricKey>, customPIDs: [UUID]) -> SourceAvailability
+    static func suggestion(for: WidgetSource) -> (style: WidgetStyle, size: WidgetSize, span: GraphSpan)
+    static func allowedStyles(for: WidgetSource, hasRange: Bool) -> Set<WidgetStyle>
+    static func search(_: [CatalogueEntry], _ text: String) -> [CatalogueEntry]
+    static func starterSet(isAvailable: (WidgetSource) -> Bool) -> [DashboardWidget]
+}
+```
+- `sources`: every value the profile decodes. Consult = `ConsultIIMetrics.selectable` + derived; unconfirmed ones keep "(unconfirmed)" in the name. OBD/E63 = all `MetricID` except `baro`, enabled custom PIDs, derived where fuel runs. Trip and phone values on every profile.
+- `refused`: Consult ids rejected, or unanswered 3 times and never answered, in this session. Cleared on reconnect.
+- Suggestions: DESIGN 14.5 table. Additions: fuel rate = graph, full, 5 min; trip fuel used, distance, average, duration = number, half. Bar and gauge need a range; heading and duration allow number only.
+- Trip distance and duration belong to Driving; trip fuel used and average to Fuel. Names, units and ranges for display come from D's `WidgetSourceInfo` (wraps `MetricInfo`).
+- Starter set: DESIGN 14.2, without unavailable sources.
+
+### 11.6 History (B)
+```swift
+public struct HistoryPoint: Sendable, Equatable { public let date: Date; value: Double; segment: Int }
+public struct HistoryBuffer: Sendable {                     // one source: 15 min, at most 2 400 points
+    public mutating func add(_ value: Double, at: Date, maxGap: TimeInterval); markGap()
+    public func points(since: Date) -> [HistoryPoint]
+}
+public struct HistoryStore: Sendable {
+    public mutating func track(_: Set<WidgetSource>); prune(keeping: Set<WidgetSource>); markGapAll()
+    public mutating func add(_: WidgetSource, _ value: Double, at: Date); func points(_: WidgetSource, since: Date) -> [HistoryPoint]
+}
+```
+- Only graph sources on page 2 are recorded. `prune` runs when edit mode ends, so Undo keeps its history.
+- Values under 0.4 s after the last kept point are dropped. Non-finite or older dates are ignored. New segment after `maxGap` (vehicle values 30 s, derived, trip and phone 5 s), or after `markGap`: disconnect, session stop, value nil.
+- Feeds: `handle(.sample)` with the sample's own date; derived, trip and phone values from the 500 ms `tick()`. Held or stale values are never added again.
+- **Fuel economy**: add only when `fuel.display()` returns `.litersPer100`; in `.litersPerHour` call `markGap`. The two units never mix in one line.
+- Phone graphs need a running session (car or demo), because only `tick()` feeds them.
+- Phone graphs record only while page 2 or the off-road screen is visible (sensors are off otherwise): a gap, not a guess. DESIGN 14 says history is kept while page 2 is hidden; that holds for vehicle, derived and trip values only.
+- Drawing: map points to `HUDChartPoint` with the buffer's `segment`, then the existing `HUDChartPoint.decimated(_:limit: 300)`. Do not call `.segmented`: its median rule makes false gaps when background and live rates mix.
+
+### 11.7 Poll plan (B)
+**OBD, E63, demo**: `OBDSession` already polls every supported PID, so page 2 adds **0 requests** and `setPollFocus` is unchanged. Only change: the E63 check in `advanceFuel` also looks at page 2 sources.
+
+`changed`: the demo simulator also answers MAP (0x0B, source of boost), barometer (0x33) and oil temperature (0x5C), so every widget source has demo data. Boost shows vacuum, as on an engine without a turbo.
+
+**Consult II (Patrol)**
+```swift
+public enum PollContext: Sendable, Equatable { case main, extra, acceleration
+    static func resolve(testRunning: Bool, page2Selected: Bool, dashboardOnScreen: Bool, foreground: Bool) -> PollContext }
+public struct ConsultPollPlan: Sendable, Equatable { public var fast, slow, timed, background: [UInt16]
+    public var requestsPerCycle: Int                       // fast.count + (slow.isEmpty ? 0 : 1)
+    public var backgroundPerSecond: Double                 // count / interval, 0 when empty
+    public func roundSeconds(requestsPerSecond: Double?) -> Double? }   // max(slow.count, 1) * requestsPerCycle / (rate - backgroundPerSecond); nil when rate is nil or not above background
+public enum DashboardPollPlanner {
+    static func consult(_: PollContext, layoutKeys: [MetricKey], alertKeys: [MetricKey], widgets: [DashboardWidget], refused: Set<UInt16>) -> ConsultPollPlan
+}
+// ConsultIISession (B)
+public func setPollIDs(fast:slow:once:timed:background: [UInt16] = [])
+public static func backgroundInterval(count: Int) -> TimeInterval                 // max(10, 2 * count) s
+public static func backgroundDue(ids: [UInt16], lastRead: [UInt16: Date], lastAny: Date?, now: Date) -> UInt16?
+public func refusedIDs() -> Set<UInt16>; public func requestRate() -> Double?      // completed requests/s over the last 10 s
+```
+| Context | fast | slow | background |
+|---|---|---|---|
+| `main` (page 1, other tabs, app in background, no page 2) | today's `ConsultIIMetrics.pollPlan`, unchanged | unchanged | ids behind page 2 **graphs** not already in fast or slow |
+| `extra` (page 2 on screen) | RPM, speed (+ 0x1206 for fuel) | page 2 ids + today's alert, fuel and trip ids | none |
+| `acceleration` | `[0x1102]` | none | none (`timed [0x1101]` as today) |
+
+- `extra` = `ConsultIIMetrics.pollPlan(layoutKeys: page 2 keys, alertKeys: today's list)`; `fuelRate` and trip fuel map to the fuel keys. `refused` ids are removed from page 2 additions only, never from page 1 or alerts.
+- Background: at most **one** id after a cycle, at least `interval / count` after the previous one, so never more than **0.5 requests/s** in total however many graphs. `lastRead` is not reset by `setPollIDs`, so swiping does not raise the rate.
+- `applyPollPlan()` stays the only sender. It resolves the context first, so the acceleration test always wins; when the test ends the same call restores the plan and coolant limit for the page then visible.
+- Triggers: page settled for 0.5 s, dashboard appears or disappears, foreground change, page 2 widgets changed, refused set changed.
+- "Slow refresh" note uses `roundSeconds(requestRate())`; nil = no note. OBD: no note, because widgets do not change its rate.
+
+### 11.8 AppModel surface for C and D (B, `AppModel+DashboardPages.swift`)
+```swift
+let phone: PhoneSensors                                       // isDemo follows the demo session
+var extraPage: DashboardPage? { get }
+func addExtraPage(); func removeExtraPage()                   // remove also prunes history
+func editExtraPage(_ change: (inout DashboardPage) -> Void)   // saves at once, enforces 12 widgets
+func dashboardVisible(page: DashboardPageID, onScreen: Bool)  // enum DashboardPageID { case main, extra }
+func widgetReading(_: WidgetSource) -> WidgetReading          // { reading: Reading, unit: String? }; unit set only for L/100 km <-> L/h
+func availability(_: WidgetSource) -> SourceAvailability
+func history(_: WidgetSource, span: GraphSpan) -> [HistoryPoint]
+var widgetRoundSeconds: Double? { get }
+```
+Phone values: `.missing` when nil, otherwise `.fresh`. Trip values: `.missing` with no trip; average as `fuel.tripAverage` (nil until its minimum distance).
+
+### 11.9 Paging (D)
+- No page 2: `DashboardView` renders today's content directly, with no pager in the tree.
+- With page 2: `DashboardPager` = horizontal `ScrollView` + `HStack(spacing: 0)`, each page `containerRelativeFrame(.horizontal)`, `.scrollTargetBehavior(.viewAligned(limitBehavior: .always))` (`changed`, was `.paging`), `.scrollPosition(id:)`, `.scrollDisabled(isEditing)`. Not `TabView(.page)`: it changes safe areas and clips, which would move page 1. Each page has its own vertical `ScrollView`; `HeroCollapse` and `CompactHeroHeader` stay inside page 1.
+- After rotation re-apply the selected page id. Last page is kept in `@AppStorage("dashboard.lastPage")`; if page 2 is gone, use page 1.
+- The hidden page must not read `model.snapshot` or run `TimelineView`: pass `isActive` and hold its last content. `changed`: on page 1 this is the environment value `heldSnapshot` read by `RPMArcGauge`, `SideGauge` and `CompactHeroHeader`; nil (the default) means live data as before.
+- `WidgetPageView` calls `phone.start(.widgets, needs:)` only when active, on screen, and with phone widgets.
+- Keep-awake and speed-limit logic (`visible`) are the same on both pages.
+
+### 11.10 Tests (all PatrolCore, run locally)
+| File | Must assert |
+|---|---|
+| `OffRoadTests` | signs in portrait, both landscapes and flat (right low = +, nose up = +); level leaned 20° reads 0; roll 30 with a leaned mount reads 30 ± 0.1; vertical X returns nil; digit hold 0.6; flat/upright switch 0.9/0.7; filter: a 10° spike of 0.1 s moves under 2°, a 10° step passes 9° within 1.2 s, gap restarts; level saved / moving / not steady / per orientation / phone moved; max, reset, undo; warning off by default and 2° hysteresis; heading 8/5 km/h switch, bad course, inaccurate, none, wrap at 359-0, cardinals; stale speed and altitude = nil |
+| `DashboardPageTests` | old settings JSON loads with the same `layout` and `extraPages == []`; round trip; unknown source, style, size and one bad widget; profile switch Patrol -> E63 -> Patrol keeps page 2 and gives unavailable, then available; not connected = unknown; suggestion table; allowed styles; search; starter set drops unavailable |
+| `HistoryBufferTests` | 15 min and 2 400 limits; gap by time, by `markGap`, not between 24 s background reads; 0.4 s spacing; old and NaN values ignored; `track` / `prune` |
+| `DashboardPollPlannerTests` | **no page 2, or no graphs: plan equals `ConsultIIMetrics.pollPlan` with empty background**; graphs with page 1 visible: fast, slow and `requestsPerCycle` identical, background has no duplicates; `extra` has page 2 + alert + fuel ids and no page-1-only id; acceleration wins over both pages and the plan after it equals the plan before; refused ids; `roundSeconds` arithmetic |
+| `ConsultBackgroundPollTests` | 60 s with a manual clock: 1 id = 6 reads, 3 ids = 18, 12 ids = 30 (each ± 1), so <= 0.5/s; one id per cycle at most; repeated `setPollIDs` does not add reads; `pollIDs(cycle:)` output unchanged; refused after rejection or 3 silent tries |
+
+### 11.11 Risks and open checks
+- Real phone in the car: left/right and up/down words in all three orientations, compass direction when the phone stands upright, bump filtering.
+- Paging: vertical scroll, parallax, hero collapse and the 0.6 s hold with the pager present, plus rotation on page 2. Not verifiable on Windows.
+- `App/AppModel.swift` has one owner (B); C and D request changes instead of editing it.
+- Swiping back to page 1 on the Patrol shows held side-gauge values until the first round completes.

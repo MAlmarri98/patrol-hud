@@ -15,6 +15,7 @@ struct RPMArcGauge: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sweepClock) private var sweepClock
+    @Environment(\.heldSnapshot) private var held
     @Environment(\.hudPalette) private var palette
     @State private var driver = GaugeDriver(timeConstant: 0.25)
     @State private var peak = PeakTracker()
@@ -23,7 +24,7 @@ struct RPMArcGauge: View {
         let profile = model.settings.engine
         let maxRPM = max(profile.gaugeMaxRPM, 1000)
         let redline: Double = profile.redlineRPM
-        let snap = model.snapshot
+        let snap = held ?? model.snapshot
         let rpm = snap.reading(.standard(.rpm))
         let speed = snap.reading(.standard(.speed))
         let level = snap.level(for: .standard(.rpm)).hudSeverity
@@ -43,7 +44,7 @@ struct RPMArcGauge: View {
                         ridge: ridgeProgress(live: live, sweep: sweep), tickOpacity: sweep?.tickOpacity ?? 1))
                         .equatable()
                 }
-                TimelineView(.animation) { tl in
+                TimelineView(.animation(paused: held != nil)) { tl in
                     let sweep = sweepClock?.frame(at: tl.date, delay: 0, reduceMotion: reduceMotion)
                     let target = liveRPM.map { TaperedArc.clamp($0 / maxRPM) }
                     let frac = driver.fraction(target: target, now: tl.date, reduceMotion: reduceMotion, sweep: sweep)

@@ -22,6 +22,12 @@ struct DashboardView: View {
     @State private var headerShown = false
     /// Lowest scroll offset observed (content top). Nil until the first geometry report.
     @State private var scrollBaseline: Double?
+    /// Settled page. Only used while a second page exists.
+    @AppStorage("dashboard.lastPage") private var page = DashboardPageID.main
+    @State private var pagesMoving = false
+    @State private var isEditingPage = false
+    /// Snapshot shown by page 1 while page 2 covers it, nil = live.
+    @State private var heldMain: VehicleSnapshot?
 
     var body: some View {
         let settings = model.settings
@@ -38,7 +44,7 @@ struct DashboardView: View {
             ZStack {
                 palette.bg.ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.6) { openPicker() }
+                    .onLongPressGesture(minimumDuration: 0.6) { customise() }
                 VStack(spacing: HUDTheme.gap) {
                     // Pinned above the scroll area.
                     VStack(spacing: 6) {
@@ -46,46 +52,28 @@ struct DashboardView: View {
                         alertBanner(snap)
                     }
                     .padding(.horizontal, margin)
-                    ScrollView(.vertical) {
-                        Group {
-                            if wideLandscape {
-                                landscapeBody(layout: layout, size: geo.size, contentWidth: contentWidth)
-                            } else {
-                                portraitBody(layout: layout, size: geo.size, contentWidth: contentWidth)
-                            }
+                    // In the gap below the row, so nothing moves.
+                    .overlay(alignment: .bottom) {
+                        if model.extraPage != nil {
+                            DashboardPageDots(page: isEditingPage ? .constant(.extra) : $page).offset(y: 9)
                         }
-                        .padding(.horizontal, margin)
-                        .padding(.top, 4)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollIndicators(.hidden)
-                    // System TabView provides the bottom safe area for its bar; add a small gap after the last row.
-                    .contentMargins(.bottom, 16, for: .scrollContent)
-                    .onScrollGeometryChange(for: ScrollSample.self) { g in
-                        // Rounded to whole points so the state only changes when the visual result would.
-                        ScrollSample(offset: g.contentOffset.y.rounded(),
-                                     resting: (-g.contentInsets.top).rounded(),
-                                     overflows: g.contentSize.height > g.visibleRect.height + 1)
-                    } action: { _, sample in
-                        // Baseline = lowest offset ever seen (or the resting offset), so a wrong inset report
-                        // can never make the idle top look scrolled. No overflow means nothing can collapse.
-                        scrollBaseline = HeroCollapse.baseline(current: scrollBaseline, offset: sample.offset,
-                                                               restingOffset: sample.resting)
-                        let p = sample.overflows
-                            ? HeroCollapse.progress(offset: sample.offset, baseline: scrollBaseline ?? sample.resting,
-                                                    distance: collapseDistance)
-                            : 0
-                        let q = p < HeroCollapse.snapBelow ? 0 : (p * 200).rounded() / 200
-                        if q != collapse { collapse = q }
-                        let shown = HeroCollapse.headerVisible(progress: p, wasVisible: headerShown)
-                        if shown != headerShown { headerShown = shown }
+                    if model.extraPage == nil {
+                        mainPage(layout: layout, size: geo.size, contentWidth: contentWidth, margin: margin,
+                                 wideLandscape: wideLandscape, collapseDistance: collapseDistance)
+                    } else {
+                        DashboardPager(page: $page, isMoving: $pagesMoving, isEditing: isEditingPage,
+                                       width: geo.size.width) {
+                            mainPage(layout: layout, size: geo.size, contentWidth: contentWidth, margin: margin,
+                                     wideLandscape: wideLandscape, collapseDistance: collapseDistance)
+                                .environment(\.heldSnapshot, heldMain)
+                        } extra: {
+                            WidgetPageView(isEditing: $isEditingPage, isActive: visible && (page == .extra || pagesMoving),
+                                           isSettled: visible && page == .extra, size: geo.size, margin: margin,
+                                           onSelect: select, onMainPage: showMainPage, onRemovePage: removePage,
+                                           onOffRoadClosed: applyKeepAwake)
+                        }
                     }
-                    .overlay(alignment: .top) {
-                        CompactHeroHeader(shown: headerShown, speedDriver: speedDriver, onSelect: select)
-                            .padding(.horizontal, margin)
-                            .hudAnimation(.header, value: headerShown)
-                    }
-                    .accessibilityLabel("Dashboard gauges")
                 }
                 .padding(.top, 8)
             }
@@ -93,18 +81,109 @@ struct DashboardView: View {
         .startupSweep()
         .sheet(item: $detail) { GaugeDetailSheet(key: $0.key) }
         .sheet(isPresented: pickerBinding) {
-            GaugePickerSheet()
+            GaugePickerSheet(onOpenPage: openExtraPage)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .onAppear { visible = true; applyKeepAwake(); applySpeedLimit() }
-        .onDisappear { visible = false; UIApplication.shared.isIdleTimerDisabled = false; applySpeedLimit() }
+        .onAppear { visible = true; applyKeepAwake(); applySpeedLimit(); holdMainPage(); reportPage() }
+        .onDisappear {
+            visible = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            applySpeedLimit()
+            isEditingPage = false
+            reportPage()
+        }
+        .onChange(of: shownPage) { holdMainPage(); reportPage() }
+        .onChange(of: pagesMoving) { holdMainPage() }
         .onChange(of: model.sessionState) { applyKeepAwake(); applySpeedLimit() }
         .onChange(of: model.settings.keepAwake) { applyKeepAwake() }
         .onChange(of: model.settings.speedLimitWarningEnabled) { applySpeedLimit() }
         .onChange(of: model.settings.speedLimitToleranceKmh) { applySpeedLimit() }
         .onChange(of: scenePhase) { applySpeedLimit() }
-        .onChange(of: scenePhase) { applyKeepAwake() }
+        .onChange(of: scenePhase) { applyKeepAwake(); reportPage() }
+    }
+
+    /// Page 1: the scrolling gauges with the compact header.
+    private func mainPage(layout: GaugeLayout, size: CGSize, contentWidth: CGFloat, margin: CGFloat,
+                          wideLandscape: Bool, collapseDistance: Double) -> some View {
+        ScrollView(.vertical) {
+            Group {
+                if wideLandscape {
+                    landscapeBody(layout: layout, size: size, contentWidth: contentWidth)
+                } else {
+                    portraitBody(layout: layout, size: size, contentWidth: contentWidth)
+                }
+            }
+            .padding(.horizontal, margin)
+            .padding(.top, 4)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        // System TabView provides the bottom safe area for its bar; add a small gap after the last row.
+        .contentMargins(.bottom, 16, for: .scrollContent)
+        .onScrollGeometryChange(for: ScrollSample.self) { g in
+            // Rounded to whole points so the state only changes when the visual result would.
+            ScrollSample(offset: g.contentOffset.y.rounded(),
+                         resting: (-g.contentInsets.top).rounded(),
+                         overflows: g.contentSize.height > g.visibleRect.height + 1)
+        } action: { _, sample in
+            // Baseline = lowest offset ever seen (or the resting offset), so a wrong inset report
+            // can never make the idle top look scrolled. No overflow means nothing can collapse.
+            scrollBaseline = HeroCollapse.baseline(current: scrollBaseline, offset: sample.offset,
+                                                   restingOffset: sample.resting)
+            let p = sample.overflows
+                ? HeroCollapse.progress(offset: sample.offset, baseline: scrollBaseline ?? sample.resting,
+                                        distance: collapseDistance)
+                : 0
+            let q = p < HeroCollapse.snapBelow ? 0 : (p * 200).rounded() / 200
+            if q != collapse { collapse = q }
+            let shown = HeroCollapse.headerVisible(progress: p, wasVisible: headerShown)
+            if shown != headerShown { headerShown = shown }
+        }
+        .overlay(alignment: .top) {
+            CompactHeroHeader(shown: headerShown, speedDriver: speedDriver, onSelect: select)
+                .padding(.horizontal, margin)
+                .hudAnimation(.header, value: headerShown)
+        }
+        .accessibilityLabel("Dashboard gauges")
+    }
+
+    // MARK: Pages
+
+    private var shownPage: DashboardPageID { model.extraPage == nil ? .main : page }
+
+    /// Keeps page 1 still while it is fully hidden.
+    private func holdMainPage() {
+        heldMain = shownPage == .extra && !pagesMoving ? model.snapshot : nil
+    }
+
+    private func reportPage() {
+        model.dashboardVisible(page: shownPage, onScreen: visible && scenePhase != .background)
+    }
+
+    private func openExtraPage() {
+        model.isGaugePickerPresented = false
+        if model.extraPage == nil { model.addExtraPage() }
+        page = .extra
+    }
+
+    private func showMainPage() {
+        isEditingPage = false
+        page = .main
+    }
+
+    private func removePage() {
+        isEditingPage = false
+        pagesMoving = false
+        page = .main
+        model.removeExtraPage()
+    }
+
+    /// The customise button and the background hold act on the page on screen.
+    private func customise() {
+        guard shownPage == .extra else { return openPicker() }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isEditingPage.toggle() }
     }
 
     // MARK: Layouts
@@ -197,17 +276,17 @@ struct DashboardView: View {
             ConnectionBanner(state: model.sessionState, isDemo: isDemo)
             Spacer(minLength: 0)
             Button {
-                openPicker()
+                customise()
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(model.isGaugePickerPresented ? palette.accent : palette.textSecondary)
+                    .foregroundStyle(model.isGaugePickerPresented || isEditingPage ? palette.accent : palette.textSecondary)
                     .frame(width: HUDTheme.minTouch, height: HUDTheme.minTouch)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Customise gauges")
-            .accessibilityHint("Choose which gauges appear on the dashboard")
+            .accessibilityLabel(shownPage == .extra ? "Edit My page" : "Customise gauges")
+            .accessibilityHint(shownPage == .extra ? "Add, move or remove widgets" : "Choose which gauges appear on the dashboard")
             Button(isActive ? "Stop" : "Start") {
                 if isActive { model.stopSession() } else { model.startSession() }
             }

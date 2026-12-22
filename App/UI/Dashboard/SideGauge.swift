@@ -22,6 +22,7 @@ struct SideGauge: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sweepClock) private var sweepClock
+    @Environment(\.heldSnapshot) private var held
     @Environment(\.hudPalette) private var palette
     @State private var driver = GaugeDriver(timeConstant: 0.6)
     @State private var didLongPress = false
@@ -29,8 +30,9 @@ struct SideGauge: View {
     var body: some View {
         let settings = model.settings
         let info = MetricInfo.info(for: key, settings: settings)
-        let reading = model.snapshot.reading(key)
-        let level = model.snapshot.level(for: key).hudSeverity
+        let snap = held ?? model.snapshot
+        let reading = snap.reading(key)
+        let level = snap.level(for: key).hudSeverity
         let rules = settings.alerts.rules
 
         Button {
@@ -158,7 +160,7 @@ struct SideGauge: View {
     private func live<V: View>(info: MetricInfo, reading: Reading,
                                @ViewBuilder content: @escaping (Double?) -> V) -> some View {
         let target: Double? = reading.status == .fresh ? reading.value.map(info.fraction) : nil
-        return TimelineView(.animation) { tl in
+        return TimelineView(.animation(paused: held != nil)) { tl in
             let sweep = sweepClock?.frame(at: tl.date, delay: sweepDelay, reduceMotion: reduceMotion)
             content(driver.fraction(target: target, now: tl.date, reduceMotion: reduceMotion, sweep: sweep))
                 .opacity(sweep?.tickOpacity ?? 1)

@@ -24,6 +24,11 @@ struct SimPhysical: Sendable, Equatable {
     var timing: Double     // deg
     var stft: Double       // %
     var ltft: Double       // %
+    var oil: Double = 95       // deg C
+    var baro: Double = 101     // kPa
+
+    /// Intake manifold pressure (kPa). The engine has no turbo, so "boost" is vacuum that fades with load.
+    var map: Double { min(baro - 2, 22 + load * 0.9) }
 }
 
 enum SimModel {
@@ -36,9 +41,11 @@ enum SimModel {
         switch scenario {
         case .idle, .disconnection:
             p.rpm = 750 + 25 * sin(t * 1.7)
+            p.oil = 92
         case .coldStart:
             p.rpm = 800 + 500 * exp(-t / 60)
             p.coolant = min(90, 15 + t * 0.4)
+            p.oil = min(92, 15 + t * 0.25)
             p.iat = 15 + min(t * 0.05, 10)
             p.volts = 14.1
             p.load = 35
@@ -52,12 +59,14 @@ enum SimModel {
             p.throttle = 10 + 35 * cyc
             p.load = 20 + 50 * cyc
             p.maf = 2 + 35 * cyc
+            p.oil = 96 + 5 * cyc
             p.timing = 12 + 18 * cyc
             p.volts = 14.1
         case .overheating:
             p.rpm = 1800 + 30 * sin(t * 2)
             p.speed = 50
             p.coolant = min(125, 95 + t * 0.25)   // passes 112 at t = 68 s
+            p.oil = min(135, 100 + t * 0.25)
             p.volts = 13.9
             p.load = 45
             p.throttle = 22
@@ -71,7 +80,10 @@ enum SimModel {
 
     // MARK: PID encoding (inverse of the standard formulas)
 
-    static let supportedPIDs: Set<UInt8> = [0x04, 0x05, 0x06, 0x07, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11]
+    /// PIDs above 0x40 are only reachable when the simulator advertises the 0140 bitmap.
+    static let supportedPIDs: Set<UInt8> = [
+        0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x33, 0x5C,
+    ]
 
     static func byte(_ d: Double) -> UInt8 { UInt8(max(0, min(255, d.rounded()))) }
 
@@ -87,13 +99,16 @@ enum SimModel {
         case 0x05: [byte(p.coolant + 40)]
         case 0x06: [byte(p.stft * 128 / 100 + 128)]
         case 0x07: [byte(p.ltft * 128 / 100 + 128)]
+        case 0x0B: [byte(p.map)]
         case 0x0C: word(p.rpm * 4)
         case 0x0D: [byte(p.speed)]
         case 0x0E: [byte((p.timing + 64) * 2)]
         case 0x0F: [byte(p.iat + 40)]
         case 0x10: word(p.maf * 100)
         case 0x11: [byte(p.throttle * 255 / 100)]
+        case 0x33: [byte(p.baro)]
         case 0x42: word(p.volts * 1000)
+        case 0x5C: [byte(p.oil + 40)]
         default: nil
         }
     }

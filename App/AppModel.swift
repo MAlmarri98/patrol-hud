@@ -53,6 +53,21 @@ enum MainSession: Sendable {
     /// Speed limit lookup (OpenStreetMap) and over-limit flag; active only on the live dashboard.
     let speedLimit = SpeedLimitService()
 
+    /// Phone tilt, heading, altitude and GPS speed for page 2 widgets; simulated in a demo session.
+    let phone = PhoneSensors()
+
+    // Second dashboard page (AppModel+DashboardPages.swift).
+    var historyStore = HistoryStore()
+    @ObservationIgnored var pageShown: DashboardPageID = .main
+    @ObservationIgnored var dashboardOnScreen = false
+    @ObservationIgnored var pageSettle: Task<Void, Never>?
+    /// Consult ids the ECU does not answer in this session, and the measured requests per second.
+    private(set) var refusedConsultIDs: Set<UInt16> = []
+    private(set) var consultRequestRate: Double?
+    /// The plan the Consult session is using now; an equal plan is not sent again.
+    private(set) var consultPlan: ConsultPollPlan?
+    @ObservationIgnored private var ticks = 0
+
     private(set) var snapshot = VehicleSnapshot()
     /// Estimated horsepower and approximate fuel economy (derived from MAF and speed; see FuelEconomy.swift).
     private(set) var fuel = FuelTracker()
@@ -125,7 +140,7 @@ enum MainSession: Sendable {
 
     @ObservationIgnored private var reducer = VehicleStateReducer()
     @ObservationIgnored private var alertEngine: AlertEngine
-    @ObservationIgnored private var tripRecorder = TripRecorder()
+    @ObservationIgnored private(set) var tripRecorder = TripRecorder()
     @ObservationIgnored private var lastEngine: EngineStatus = .unknown
     @ObservationIgnored private var isForeground = true
 
@@ -148,6 +163,7 @@ enum MainSession: Sendable {
         self.storedSettings = loaded
         self.fuelTank = loaded.fuelTank
         self.alertEngine = AlertEngine(settings: loaded.alerts)
+        trackHistory()
         if loaded != raw { try? settingsStore.save(loaded) }
     }
 
@@ -177,6 +193,10 @@ enum MainSession: Sendable {
         alertEngine = AlertEngine(settings: storedSettings.alerts)
         tripRecorder = TripRecorder()
         lastEngine = .unknown
+        historyStore.markGapAll()
+        refusedConsultIDs = []
+        consultRequestRate = nil
+        consultPlan = nil
 
         if storedSettings.usesConsultSession {
             startConsultSession()
@@ -187,6 +207,7 @@ enum MainSession: Sendable {
         switch storedSettings.transport {
         case .demo(let scenario):
             reducer.isDemo = true
+            phone.isDemo = true
             let sim = SimulatedELM327(scenario: scenario)
             simulator = sim
             transport = sim
@@ -233,10 +254,11 @@ enum MainSession: Sendable {
         ble.onAdapterResolved = { [weak self] record in
             Task { @MainActor in self?.adapterResolved(record) }
         }
-        let plan = Self.consultPollPlan(storedSettings)
+        let plan = currentConsultPlan()
         let c = ConsultIISession(transport: ble, fastIDs: plan.fast, slowIDs: plan.slow, onceIDs: [])
         let started = Task { await c.start() }
         active = .consult(c, started: started)
+        applyPollPlan()  // adds the background reads for page 2 graphs
         appendLog(.info, .session, "Consult II session started (read-only)")
 
         startSystemServices()
@@ -336,6 +358,8 @@ enum MainSession: Sendable {
         tickTask?.cancel(); tickTask = nil
 
         if let trip = tripRecorder.forceEnd(now: .now) { persist(trip) }
+        historyStore.markGapAll()
+        phone.isDemo = false
         saveFuelTotals()
         fuelTank = storedSettings.fuelTank  // drops what a demo drive used
 
@@ -367,7 +391,10 @@ enum MainSession: Sendable {
         case .state(let st):
             sessionState = st
             updateScreenAwake()
-            if st != .polling { stopAccelerationTest(.signalLost) }
+            if st != .polling {
+                stopAccelerationTest(.signalLost)
+                historyStore.markGapAll()
+            }
         case .diagnostics(let d):
             diagnostics = d
         case .protocolLearned(let p):
@@ -393,6 +420,7 @@ enum MainSession: Sendable {
             if let te = tripRecorder.apply(sample, engine: engine, now: now) { handle(trip: te) }
         }
         publish(transitions: transitions)
+        if case .sample(let sample) = event { recordHistory(of: sample) }
     }
 
     private func tick() {
@@ -407,12 +435,29 @@ enum MainSession: Sendable {
         advanceFuel(now: now)
         updateAcceleration { $0.tick(now: now) }
         publish(transitions: transitions)
+        recordComputedHistory(now: now)
+        ticks += 1
+        if ticks.isMultiple(of: 4) { refreshConsultStatus() }
+    }
+
+    /// Every 2 s: which ids the ECU refuses (they leave the page 2 plan) and how fast it answers.
+    private func refreshConsultStatus() {
+        guard case .consult(let c, _) = active else { return }
+        Task { [weak self] in
+            let refused = await c.refusedIDs()
+            let rate = await c.requestRate()
+            guard let self, case .consult(let current, _) = self.active, current === c else { return }
+            self.consultRequestRate = rate
+            guard refused != self.refusedConsultIDs else { return }
+            self.refusedConsultIDs = refused
+            self.applyPollPlan()
+        }
     }
 
     /// Feeds the HP / fuel estimators, the trip fuel and the tank. The tank and the fuel model belong to the Patrol:
-    /// with the Mercedes selected they only run while the layout shows a fuel or HP tile, and the tank is untouched.
+    /// with the Mercedes selected they only run while either page shows a fuel or HP value, and the tank is untouched.
     private func advanceFuel(now: Date) {
-        let keys = Self.layoutKeys(storedSettings.layout)
+        let keys = Self.layoutKeys(storedSettings.layout) + DashboardPollPlanner.keys(of: extraPage?.widgets ?? [])
         let wanted = [ConsultIIMetrics.horsepower.key, ConsultIIMetrics.fuelEconomy.key,
                       ConsultIIMetrics.instFuel.key, ConsultIIMetrics.fuelUsed.key]
         let isPatrol = storedSettings.vehicleProtocol != .mercedesE63W213
@@ -525,23 +570,34 @@ enum MainSession: Sendable {
     }
 
     /// Sends the poll lists that fit the moment: speed plus coolant every 5 s during an acceleration
-    /// test (the overheat alert must keep working), otherwise the normal plan.
-    private func applyPollPlan() {
+    /// test (the overheat alert must keep working), otherwise the lists for the visible dashboard page.
+    func applyPollPlan() {
         let testing = acceleration?.phase.isActive == true
         reducer.coolantStaleAfter = testing ? .seconds(15) : nil
         switch active {
         case .consult(let c, _):
-            let plan = Self.consultPollPlan(storedSettings)
-            let fast: [UInt16] = testing ? [0x1102] : plan.fast
-            let slow: [UInt16] = testing ? [] : plan.slow
-            let timed: [UInt16] = testing ? [0x1101] : []
-            enqueuePollChange { await c.setPollIDs(fast: fast, slow: slow, timed: timed) }
+            let plan = currentConsultPlan()
+            guard plan != consultPlan else { return }
+            consultPlan = plan
+            enqueuePollChange {
+                await c.setPollIDs(fast: plan.fast, slow: plan.slow, timed: plan.timed, background: plan.background)
+            }
         case .obd(let s):
+            // Every supported value is polled already, so page 2 changes nothing here.
             let focus: MetricKey? = testing ? .standard(.speed) : nil
             enqueuePollChange { await s.setPollFocus(focus) }
         case nil:
             break
         }
+    }
+
+    private func currentConsultPlan() -> ConsultPollPlan {
+        let context = PollContext.resolve(testRunning: acceleration?.phase.isActive == true,
+                                          page2Selected: pageShown == .extra && extraPage != nil,
+                                          dashboardOnScreen: dashboardOnScreen, foreground: isForeground)
+        return DashboardPollPlanner.consult(context, layoutKeys: Self.layoutKeys(storedSettings.layout),
+                                            alertKeys: Self.alwaysPolledKeys(storedSettings),
+                                            widgets: extraPage?.widgets ?? [], refused: refusedConsultIDs)
     }
 
     /// Keeps poll changes in order (separate tasks could overtake each other).
@@ -649,6 +705,7 @@ enum MainSession: Sendable {
     /// Called from the scene phase handler.
     func setForeground(_ foreground: Bool) {
         isForeground = foreground
+        if isConsultSession { applyPollPlan() }
         updateScreenAwake()
         // A Live Activity can end while we were away (8 h limit / dismissed); try again when visible.
         if foreground, active != nil, usesSystemServices { LiveActivityController.shared.start() }
@@ -673,12 +730,10 @@ enum MainSession: Sendable {
         [layout.left, layout.right] + layout.strip
     }
 
-    private static func consultPollPlan(_ settings: AppSettings) -> (fast: [UInt16], slow: [UInt16]) {
-        // Trip fuel and the tank level need airflow and injection pulse on every drive; without a fuel tile they
-        // join the slow round robin, so RPM and speed keep their refresh rate.
-        let fuelKeys: [MetricKey] = [.standard(.maf)] + [ConsultIIMetrics.key(for: 0x1206)].compactMap { $0 }
-        let alertKeys: [MetricKey] = settings.alerts.rules.map { $0.metric } + fuelKeys
-        return ConsultIIMetrics.pollPlan(layoutKeys: layoutKeys(settings.layout), alertKeys: alertKeys)
+    /// Trip fuel and the tank level need airflow and injection pulse on every drive; without a fuel tile they
+    /// join the slow round robin, so RPM and speed keep their refresh rate.
+    private static func alwaysPolledKeys(_ settings: AppSettings) -> [MetricKey] {
+        settings.alerts.rules.map { $0.metric } + [.standard(.maf)] + [ConsultIIMetrics.key(for: 0x1206)].compactMap { $0 }
     }
 
     private func settingsDidChange(from old: AppSettings, to new: AppSettings) {
@@ -698,7 +753,9 @@ enum MainSession: Sendable {
             Task { await s.update(settings: sessionSettings) }
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
-        if old.layout != new.layout || old.alerts.rules != new.alerts.rules, isConsultSession {
+        if old.extraPages != new.extraPages { trackHistory() }
+        if old.layout != new.layout || old.alerts.rules != new.alerts.rules || old.extraPages != new.extraPages,
+           isConsultSession {
             applyPollPlan()
         }
 

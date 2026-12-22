@@ -375,3 +375,14 @@ actor StateLog {
     var items: [TransportState] = []
     func add(_ s: TransportState) { items.append(s) }
 }
+
+@Test(.timeLimit(.minutes(1))) func demoFeedsOilTemperatureAndManifoldPressure() async throws {
+    let r = SimRig(.idle)
+    try await r.quietSetup()
+    #expect(try await r.bytes("015C") == [0x41, 0x5C, 132])          // 92 deg C
+    let map = try await r.bytes("010B")
+    #expect(map.count == 3 && map[2] > 30 && map[2] < 60)            // idle vacuum, kPa
+    #expect(try await r.bytes("0133") == [0x41, 0x33, 101])
+    let bitmap = try await r.bytes("0140")
+    #expect(bitmap.count == 6 && bitmap[5] & 0x10 != 0)               // 0x5C advertised
+}

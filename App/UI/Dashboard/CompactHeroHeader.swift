@@ -12,12 +12,13 @@ struct CompactHeroHeader: View {
     var onSelect: (MetricKey) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
+    @Environment(\.heldSnapshot) private var held
     @Environment(\.hudPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var barDriver = GaugeDriver(timeConstant: 0.15)
 
     var body: some View {
-        let snap = model.snapshot
+        let snap = held ?? model.snapshot
         let rpm = snap.reading(.standard(.rpm))
         let speed = snap.reading(.standard(.speed))
         let level = snap.level(for: .standard(.rpm)).hudSeverity
@@ -27,7 +28,7 @@ struct CompactHeroHeader: View {
         let redline = TaperedArc.clamp(model.settings.engine.redlineRPM / maxRPM)
         let target: Double? = rpm.status == .fresh ? rpm.value.map { TaperedArc.clamp($0 / maxRPM) } : nil
 
-        TimelineView(.animation(paused: !shown)) { tl in
+        TimelineView(.animation(paused: !shown || held != nil)) { tl in
             let digitColor = speedDriver.color(speed, isOver: model.speedLimit.isOver, now: tl.date, palette: palette)
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
