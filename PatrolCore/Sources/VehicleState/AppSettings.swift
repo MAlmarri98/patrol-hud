@@ -105,9 +105,21 @@ public struct AppSettings: Sendable, Codable, Equatable {
     /// True once the one-time MAF -> HP (est.) swap of saved Consult layouts has run. Older files: false.
     public var hpMigrationDone: Bool
 
-    /// Target L/100 km from the calibration fill-up (nil when the entries are not positive).
+    /// Tank size used by a "filled to full" refuel. Older files: 125.
+    public var fuelTankCapacityLiters: Double
+    /// Level since the last refuel (see FuelTank.swift). Older files: unknown level.
+    public var fuelTank: FuelTank
+    /// Fill-ups measured between full refuels, oldest first.
+    public var fillUps: [FillUpSample]
+
+    /// Target L/100 km: total liters / total km over the manual fill-up and the recorded ones
+    /// (nil when nothing positive is entered).
     public var fuelTargetLitersPer100: Double? {
-        FuelEconomy.targetLitersPer100(liters: fuelCalibrationLiters, km: fuelCalibrationKm)
+        let samples = fillUps.filter(\.isPlausible)
+        let manual = FuelEconomy.targetLitersPer100(liters: fuelCalibrationLiters, km: fuelCalibrationKm) != nil
+        let liters = samples.reduce(manual ? fuelCalibrationLiters : 0) { $0 + $1.liters }
+        let km = samples.reduce(manual ? fuelCalibrationKm : 0) { $0 + $1.km }
+        return FuelEconomy.targetLitersPer100(liters: liters, km: km)
     }
 
     /// Current calibration factor (1.0 until enough km are accumulated).
@@ -128,7 +140,9 @@ public struct AppSettings: Sendable, Codable, Equatable {
                 speedLimitWarningEnabled: Bool = true, speedLimitToleranceKmh: Int = 5,
                 fuelCalibrationLiters: Double = FuelEconomy.defaultCalibrationLiters,
                 fuelCalibrationKm: Double = FuelEconomy.defaultCalibrationKm,
-                fuelTotals: FuelTotals = FuelTotals(), hpMigrationDone: Bool = false) {
+                fuelTotals: FuelTotals = FuelTotals(), hpMigrationDone: Bool = false,
+                fuelTankCapacityLiters: Double = FuelTank.defaultCapacityLiters,
+                fuelTank: FuelTank = FuelTank(), fillUps: [FillUpSample] = []) {
         self.session = session
         self.alerts = alerts
         self.layout = layout
@@ -145,6 +159,9 @@ public struct AppSettings: Sendable, Codable, Equatable {
         self.fuelCalibrationKm = fuelCalibrationKm
         self.fuelTotals = fuelTotals
         self.hpMigrationDone = hpMigrationDone
+        self.fuelTankCapacityLiters = fuelTankCapacityLiters
+        self.fuelTank = fuelTank
+        self.fillUps = fillUps
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -152,6 +169,7 @@ public struct AppSettings: Sendable, Codable, Equatable {
         case protocolLayouts, otherModeLayout  // otherModeLayout: read-only (migration of older files)
         case speedLimitWarningEnabled, speedLimitToleranceKmh
         case fuelCalibrationLiters, fuelCalibrationKm, fuelTotals, hpMigrationDone
+        case fuelTankCapacityLiters, fuelTank, fillUps
     }
 
     public init(from decoder: any Decoder) throws {
@@ -178,6 +196,10 @@ public struct AppSettings: Sendable, Codable, Equatable {
             ?? FuelEconomy.defaultCalibrationKm
         fuelTotals = try c.decodeIfPresent(FuelTotals.self, forKey: .fuelTotals) ?? FuelTotals()
         hpMigrationDone = try c.decodeIfPresent(Bool.self, forKey: .hpMigrationDone) ?? false
+        fuelTankCapacityLiters = try c.decodeIfPresent(Double.self, forKey: .fuelTankCapacityLiters)
+            ?? FuelTank.defaultCapacityLiters
+        fuelTank = try c.decodeIfPresent(FuelTank.self, forKey: .fuelTank) ?? FuelTank()
+        fillUps = try c.decodeIfPresent([FillUpSample].self, forKey: .fillUps) ?? []
         // Older files kept one "other mode" layout (OBD-II vs Consult II): file it under the opposite protocol.
         if stored == nil, let legacyOther {
             let key = layoutProtocol == .nissanConsultII ? VehicleProtocol.standardOBD2 : .nissanConsultII
@@ -203,6 +225,9 @@ public struct AppSettings: Sendable, Codable, Equatable {
         try c.encode(fuelCalibrationKm, forKey: .fuelCalibrationKm)
         try c.encode(fuelTotals, forKey: .fuelTotals)
         try c.encode(hpMigrationDone, forKey: .hpMigrationDone)
+        try c.encode(fuelTankCapacityLiters, forKey: .fuelTankCapacityLiters)
+        try c.encode(fuelTank, forKey: .fuelTank)
+        try c.encode(fillUps, forKey: .fillUps)
     }
 
     /// The protocol the active `layout` belongs to. Consult only while the Consult session runs; Demo with the

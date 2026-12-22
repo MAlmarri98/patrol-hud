@@ -56,6 +56,8 @@ enum MainSession: Sendable {
     private(set) var snapshot = VehicleSnapshot()
     /// Estimated horsepower and approximate fuel economy (derived from MAF and speed; see FuelEconomy.swift).
     private(set) var fuel = FuelTracker()
+    /// Approximate tank level since the last refuel (live copy; saved with the fuel totals).
+    private(set) var fuelTank = FuelTank()
     @ObservationIgnored private var lastFuelSave = Date.distantPast
     private(set) var sessionState: SessionState = .idle
     private(set) var diagnostics = Diagnostics()
@@ -132,6 +134,7 @@ enum MainSession: Sendable {
         // Repair stale slots (e.g. OBD-only metrics or removed values in a Consult layout) and persist the fix.
         let loaded = raw.reconcilingLayout(from: nil)
         self.storedSettings = loaded
+        self.fuelTank = loaded.fuelTank
         self.alertEngine = AlertEngine(settings: loaded.alerts)
         if loaded != raw { try? settingsStore.save(loaded) }
     }
@@ -156,6 +159,7 @@ enum MainSession: Sendable {
         }
 
         fuel = FuelTracker(totals: storedSettings.fuelTotals)
+        fuelTank = storedSettings.fuelTank
         reducer = VehicleStateReducer()
         reducer.update(customPIDs: storedSettings.session.customPIDs)
         alertEngine = AlertEngine(settings: storedSettings.alerts)
@@ -320,6 +324,7 @@ enum MainSession: Sendable {
 
         if let trip = tripRecorder.forceEnd(now: .now) { persist(trip) }
         saveFuelTotals()
+        fuelTank = storedSettings.fuelTank  // drops what a demo drive used
 
         reducer.apply(.state(.idle))
         sessionState = .idle
@@ -386,12 +391,14 @@ enum MainSession: Sendable {
         publish(transitions: transitions)
     }
 
-    /// Feeds the HP / fuel estimators; only runs while the layout shows one of them.
+    /// Feeds the HP / fuel estimators, the trip fuel and the tank. The tank and the fuel model belong to the Patrol:
+    /// with the Mercedes selected they only run while the layout shows a fuel or HP tile, and the tank is untouched.
     private func advanceFuel(now: Date) {
         let keys = Self.layoutKeys(storedSettings.layout)
         let wanted = [ConsultIIMetrics.horsepower.key, ConsultIIMetrics.fuelEconomy.key,
                       ConsultIIMetrics.instFuel.key, ConsultIIMetrics.fuelUsed.key]
-        guard wanted.contains(where: { keys.contains($0) }) else { return }
+        let isPatrol = storedSettings.vehicleProtocol != .mercedesE63W213
+        guard isPatrol || wanted.contains(where: { keys.contains($0) }) else { return }
         let snap = reducer.snapshot(now: now, alerts: [])
         func fresh(_ key: MetricKey) -> Double? {
             let r = snap.reading(key)
@@ -402,7 +409,10 @@ enum MainSession: Sendable {
                      pulseMs: ConsultIIMetrics.key(for: 0x1206).flatMap { fresh($0) },
                      stft: fresh(.standard(.stft1)), ltft: fresh(.standard(.ltft1)),
                      now: now, target: storedSettings.fuelTargetLitersPer100)
-        if !reducer.isDemo, fuel.totals != storedSettings.fuelTotals, now.timeIntervalSince(lastFuelSave) > 30 {
+        let step = fuel.lastStep
+        if let liters = step.liters { tripRecorder.addFuel(liters: liters, km: step.km) }
+        if isPatrol, step.km > 0 || (step.liters ?? 0) > 0 { fuelTank.advance(liters: step.liters ?? 0, km: step.km) }
+        if !reducer.isDemo, fuel.totals != storedSettings.fuelTotals || fuelTank != storedSettings.fuelTank, now.timeIntervalSince(lastFuelSave) > 30 {
             saveFuelTotals(now: now)
         }
     }
@@ -411,6 +421,7 @@ enum MainSession: Sendable {
         guard !reducer.isDemo else { return }
         lastFuelSave = now
         storedSettings.fuelTotals = fuel.totals
+        storedSettings.fuelTank = fuelTank
         try? settingsStore.save(storedSettings)
     }
 
@@ -418,6 +429,18 @@ enum MainSession: Sendable {
     func resetFuelLearning() {
         fuel.resetLearning()
         storedSettings.fuelTotals = fuel.totals
+        try? settingsStore.save(storedSettings)
+    }
+
+    /// Refuel button: resets the tank level and adds a fill-up sample when there is one. Demo refuels are not kept.
+    func refuel(liters: Double, full: Bool, odometerKm: Double?) {
+        let sample = fuelTank.refuel(liters: liters, full: full, odometerKm: odometerKm,
+                                     capacity: storedSettings.fuelTankCapacityLiters, date: .now)
+        var isDemo = active != nil && reducer.isDemo
+        if case .demo = storedSettings.transport { isDemo = true }
+        guard !isDemo else { return }
+        storedSettings.fuelTank = fuelTank
+        if let sample { storedSettings.fillUps.append(sample) }
         try? settingsStore.save(storedSettings)
     }
 
@@ -474,6 +497,7 @@ enum MainSession: Sendable {
         put(ConsultIIMetrics.fuelEconomy, fuelValue)
         put(ConsultIIMetrics.instFuel, fuel.instantLitersPer100)
         put(ConsultIIMetrics.fuelUsed, fuel.method == nil ? nil : fuel.usedLiters)
+        put(ConsultIIMetrics.fuelRange, fuelTank.rangeKm(litersPer100: storedSettings.fuelTargetLitersPer100))
     }
 
     // MARK: Logging
@@ -545,7 +569,10 @@ enum MainSession: Sendable {
     }
 
     private static func consultPollPlan(_ settings: AppSettings) -> (fast: [UInt16], slow: [UInt16]) {
-        let alertKeys: [MetricKey] = settings.alerts.rules.map { $0.metric }
+        // Trip fuel and the tank level need airflow and injection pulse on every drive; without a fuel tile they
+        // join the slow round robin, so RPM and speed keep their refresh rate.
+        let fuelKeys: [MetricKey] = [.standard(.maf)] + [ConsultIIMetrics.key(for: 0x1206)].compactMap { $0 }
+        let alertKeys: [MetricKey] = settings.alerts.rules.map { $0.metric } + fuelKeys
         return ConsultIIMetrics.pollPlan(layoutKeys: layoutKeys(settings.layout), alertKeys: alertKeys)
     }
 

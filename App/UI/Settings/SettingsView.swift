@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.hudPalette) private var palette
     @AppStorage("hud.dim") private var dim: Double = 1.0
     @AppStorage("hud.highContrast") private var highContrast = false
+    @State private var showRefuel = false
 
     var body: some View {
         NavigationStack {
@@ -69,7 +70,7 @@ struct SettingsView: View {
                 }
                 Section {
                 HStack {
-                    Text("Fuel tank (L)")
+                    Text("Fill-up fuel (L)")
                     Spacer()
                     TextField("125", value: Binding(get: { model.settings.fuelCalibrationLiters },
                                                     set: { var s = model.settings; s.fuelCalibrationLiters = max($0, 1); model.settings = s }),
@@ -88,7 +89,34 @@ struct SettingsView: View {
             } header: {
                 Text("Fuel economy calibration")
             } footer: {
-                Text("Fuel economy is approximate. It is estimated from injector pulse width (airflow as fallback), then scaled so your long-term average matches this tank and range (after 20 km of driving). Reset learning forgets the collected data.")
+                Text("Fuel economy is approximate. It is estimated from injector pulse width (airflow as fallback), then scaled so your long-term average matches this fill-up and the recorded ones below (after 20 km of driving). Reset learning forgets the collected data.")
+            }
+
+            Section {
+                HStack {
+                    Text("Tank capacity (L)")
+                    Spacer()
+                    TextField("125", value: Binding(get: { model.settings.fuelTankCapacityLiters },
+                                                    set: { var s = model.settings; s.fuelTankCapacityLiters = max($0, 1); model.settings = s }),
+                              format: .number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                }
+                Button("Refuel") { showRefuel = true }
+                    .sheet(isPresented: $showRefuel) { RefuelSheet() }
+                ForEach(fillUpsNewestFirst) { f in
+                    LabeledContent(f.date.formatted(date: .abbreviated, time: .omitted),
+                                   value: String(format: "%.1f L / %.0f km = %.1f L/100", f.liters, f.km, f.litersPer100))
+                }
+                .onDelete { offsets in
+                    let ids = Set(offsets.map { fillUpsNewestFirst[$0].id })
+                    var s = model.settings
+                    s.fillUps.removeAll { ids.contains($0.id) }
+                    model.settings = s
+                }
+            } header: {
+                Text("Fuel range and fill-ups")
+            } footer: {
+                Text("Each full refuel after the first adds a fill-up here (liters added and km since the previous full tank). They are averaged with the calibration fill-up above. Results outside 5 to 50 L/100 km are skipped. Swipe to delete.")
             }
 
             Section("Vehicle") {
@@ -112,6 +140,8 @@ struct SettingsView: View {
             .navigationTitle("Settings")
         }
     }
+
+    private var fillUpsNewestFirst: [FillUpSample] { model.settings.fillUps.reversed() }
 
     private var sourceName: String {
         switch model.settings.transport {

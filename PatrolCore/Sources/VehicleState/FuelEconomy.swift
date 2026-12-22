@@ -10,7 +10,8 @@
 //   - Seed (before that distance): k = MAF-method liters / injector-ms over the same samples, so early numbers
 //     match the airflow method (L/h = MAF g/s x 3600 / (14.7 x 745)).
 //   - Fuel cut (PW ~ 0, or near zero above idle while coasting) is 0 L/h.
-//   - No 0x1206: MAF x (1 + (STFT+LTFT)/100) x a learned MAF scale (same fill-up fit). No range is computed.
+//   - No 0x1206: MAF x (1 + (STFT+LTFT)/100) x a learned MAF scale (same fill-up fit).
+// Range and tank level live in FuelTank.swift.
 import Foundation
 import PIDDecoding
 
@@ -151,6 +152,11 @@ public struct FuelTracker: Sendable, Equatable {
         public var id: Date { date }
     }
 
+    public struct Step: Sendable, Equatable {
+        public var liters: Double?
+        public var km: Double = 0
+    }
+
     /// Rolling graph window.
     public static let window: TimeInterval = 12 * 60
     /// Smoothing weight per advance (0.5 s ticks, about 1 s time constant).
@@ -171,10 +177,13 @@ public struct FuelTracker: Sendable, Equatable {
     public private(set) var history: [Point] = []
     /// Calibrated liters used since this tracker was created (a new session starts a new tracker).
     public private(set) var usedLiters: Double = 0
+    /// What the last `advance` added: calibrated liters (nil without a fuel reading) and km (whenever speed is known).
+    public private(set) var lastStep = Step()
     public private(set) var tripLiters: Double = 0
     public private(set) var tripKm: Double = 0
     private var lastDate: Date?
     private var lastPointDate: Date?
+    private var lastSpeedDate: Date?
 
     public init(totals: FuelTotals = FuelTotals()) {
         self.totals = totals
@@ -185,6 +194,16 @@ public struct FuelTracker: Sendable, Equatable {
     public mutating func advance(maf: Double?, speed: Double?, rpm: Double? = nil, pulseMs: Double? = nil,
                                  stft: Double? = nil, ltft: Double? = nil, now: Date, target: Double?) {
         speedKmh = speed
+        lastStep = Step()
+        if let speed, speed.isFinite {
+            if let last = lastSpeedDate {
+                let dt = now.timeIntervalSince(last)
+                if dt > 0, dt <= Self.maxStep { lastStep.km = max(0, speed) * dt / 3600 }
+            }
+            lastSpeedDate = now
+        } else {
+            lastSpeedDate = nil
+        }
         let maf = maf.flatMap { $0.isFinite ? $0 : nil }
         if let maf, let rawHP = HorsepowerEstimator.hp(mafGramsPerSecond: maf) {
             hp = max(0, hp.map { $0 + Self.hpAlpha * (rawHP - $0) } ?? rawHP)
@@ -239,6 +258,7 @@ public struct FuelTracker: Sendable, Equatable {
 
         guard let dt = step else { return }
         usedLiters += lph * dt / 3600
+        lastStep.liters = lph * dt / 3600
         guard let speed, speed.isFinite, let rate = smoothedLitersPerHour else { return }
         tripLiters += lph * dt / 3600
         tripKm += max(0, speed) * dt / 3600

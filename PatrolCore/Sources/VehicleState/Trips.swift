@@ -20,14 +20,20 @@ public struct TripSummary: Sendable, Codable, Equatable {
     public var maxRPM: Double?
     public var maxCoolant: Double?
     public var minVoltage: Double?
+    /// Approximate fuel used and average from the calibrated fuel model. Nil on older trips or without fuel data.
+    public var fuelLiters: Double?
+    public var avgLitersPer100: Double?
 
     public init(duration: Duration = .zero, distanceKm: Double? = nil, maxRPM: Double? = nil,
-                maxCoolant: Double? = nil, minVoltage: Double? = nil) {
+                maxCoolant: Double? = nil, minVoltage: Double? = nil,
+                fuelLiters: Double? = nil, avgLitersPer100: Double? = nil) {
         self.duration = duration
         self.distanceKm = distanceKm
         self.maxRPM = maxRPM
         self.maxCoolant = maxCoolant
         self.minVoltage = minVoltage
+        self.fuelLiters = fuelLiters
+        self.avgLitersPer100 = avgLitersPer100
     }
 }
 
@@ -93,6 +99,9 @@ public struct TripRecorder: Sendable {
     private var minVoltage: Double?
     private var distanceKm: Double?
     private var lastSpeed: (value: Double, date: Date)?
+    private var fuelLiters: Double?
+    /// Km driven while fuel was measured (the distance the average is based on).
+    private var fuelKm: Double = 0
 
     public init() {}
 
@@ -129,6 +138,8 @@ public struct TripRecorder: Sendable {
         runningSince = nil
         guard current != nil else {
             held.removeAll()
+            fuelLiters = nil
+            fuelKm = 0
             return nil
         }
         if notRunningSince == nil { notRunningSince = now }
@@ -138,6 +149,14 @@ public struct TripRecorder: Sendable {
             return trip.map { .ended($0) }
         }
         return nil
+    }
+
+    /// Adds one step of the calibrated fuel model. Call after `tick`; counts only while the engine is running,
+    /// including the warm-up before the trip is confirmed.
+    public mutating func addFuel(liters: Double, km: Double) {
+        guard runningSince != nil, liters.isFinite, km.isFinite else { return }
+        fuelLiters = (fuelLiters ?? 0) + Swift.max(0, liters)
+        fuelKm += Swift.max(0, km)
     }
 
     public mutating func forceEnd(now: Date) -> Trip? {
@@ -201,7 +220,9 @@ public struct TripRecorder: Sendable {
         trip.end = endDate
         trip.summary = TripSummary(
             duration: .seconds(endDate.timeIntervalSince(trip.start)),
-            distanceKm: distanceKm, maxRPM: maxRPM, maxCoolant: maxCoolant, minVoltage: minVoltage)
+            distanceKm: distanceKm, maxRPM: maxRPM, maxCoolant: maxCoolant, minVoltage: minVoltage,
+            fuelLiters: fuelLiters,
+            avgLitersPer100: fuelLiters.flatMap { fuelKm >= FuelTracker.minTripKm ? $0 / fuelKm * 100 : nil })
         resetAll()
         return trip
     }

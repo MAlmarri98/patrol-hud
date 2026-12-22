@@ -17,14 +17,16 @@ struct SecondaryStrip: View {
         let cols = columnCount
         let grid = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap, alignment: .top), count: cols)
         let fuelKey = ConsultIIMetrics.fuelEconomy.key
+        let rangeKey = ConsultIIMetrics.fuelRange.key
         VStack(spacing: HUDTheme.gap) {
             LazyVGrid(columns: grid, spacing: HUDTheme.gap) {
-                ForEach(keys.filter { $0 != fuelKey }, id: \.self) { key in
+                ForEach(keys.filter { $0 != fuelKey && $0 != rangeKey }, id: \.self) { key in
                     SideGauge(key: key, style: .tile, sweepDelay: 0.3, regular: regular,
                               onSelect: onSelect, onLongPress: onLongPress)
                 }
             }
             if keys.contains(fuelKey) { FuelEconomyCard() }
+            if keys.contains(rangeKey) { FuelRangeCard() }
         }
     }
 

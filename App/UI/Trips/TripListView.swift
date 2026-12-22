@@ -81,6 +81,12 @@ struct TripListView: View {
             }
             .font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
             .lineLimit(1).minimumScaleFactor(0.7)
+            HStack(spacing: 16) {
+                Text("Fuel used \(s.fuelLiters.map { String(format: "%.1f L", $0) } ?? ReadingFormatter.placeholder)")
+                Text("Avg \(s.avgLitersPer100.map { String(format: "%.1f L/100 km", $0) } ?? ReadingFormatter.placeholder) approx.")
+            }
+            .font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
+            .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)

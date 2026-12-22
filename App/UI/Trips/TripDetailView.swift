@@ -62,6 +62,11 @@ struct TripDetailView: View {
                 Spacer()
                 kv("MIN VOLT", s.minVoltage.map { String(format: "%.1f V", $0) } ?? ReadingFormatter.placeholder)
             }
+            HStack {
+                kv("FUEL USED (APPROX.)", s.fuelLiters.map { String(format: "%.1f L", $0) } ?? ReadingFormatter.placeholder)
+                Spacer()
+                kv("AVG (APPROX.)", s.avgLitersPer100.map { String(format: "%.1f L/100 km", $0) } ?? ReadingFormatter.placeholder)
+            }
         }
         .hudCard()
     }

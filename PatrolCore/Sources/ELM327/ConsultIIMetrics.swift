@@ -72,12 +72,15 @@ public enum ConsultIIMetrics {
     public static let fuelEconomy = extra(0xF002, "Fuel economy (approx.)", "L/100 km", 0...40, 1)
     public static let instFuel = extra(0xF003, "Inst. fuel cons. (approx.)", "L/100 km", 0...30, 1)
     public static let fuelUsed = extra(0xF004, "Fuel used (approx.)", "L", 0...100, 2)
-    public static let derived: [ConsultIIExtraMetric] = [horsepower, fuelEconomy, instFuel, fuelUsed]
+    public static let fuelRange = extra(0xF005, "Fuel range (approx.)", "km", 0...800, 0)
+    public static let derived: [ConsultIIExtraMetric] = [horsepower, fuelEconomy, instFuel, fuelUsed, fuelRange]
+    /// Derived keys that need the fuel model (injection pulse, airflow, speed, RPM).
+    static let fuelKeys: Set<MetricKey> = [fuelEconomy.key, instFuel.key, fuelUsed.key, fuelRange.key]
 
     /// Consult ids a derived key needs polled while it is on the layout.
     public static func dependencies(of key: MetricKey) -> [UInt16] {
         if key == horsepower.key { return [0x1209] }
-        if key == fuelEconomy.key || key == instFuel.key || key == fuelUsed.key { return [0x1209, 0x1206, 0x1102, 0x1201] }
+        if fuelKeys.contains(key) { return [0x1209, 0x1206, 0x1102, 0x1201] }
         return []
     }
 
@@ -123,7 +126,7 @@ public enum ConsultIIMetrics {
     public static func pollPlan(layoutKeys: [MetricKey], alertKeys: [MetricKey] = []) -> (fast: [UInt16], slow: [UInt16]) {
         // Injection pulse (1206) joins the fast list only while a fuel tile/card/graph is on the layout.
         var fast = fastIDs
-        if layoutKeys.contains(where: { $0 == fuelEconomy.key || $0 == instFuel.key || $0 == fuelUsed.key }) {
+        if layoutKeys.contains(where: { fuelKeys.contains($0) }) {
             fast.append(0x1206)
         }
         var slow: [UInt16] = []

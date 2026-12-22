@@ -190,7 +190,8 @@ import ELM327
     }
 
     @Test func injectionPulseFastOnlyWithFuelUI() {
-        for k in [ConsultIIMetrics.fuelEconomy.key, ConsultIIMetrics.instFuel.key, ConsultIIMetrics.fuelUsed.key] {
+        for k in [ConsultIIMetrics.fuelEconomy.key, ConsultIIMetrics.instFuel.key, ConsultIIMetrics.fuelUsed.key,
+                  ConsultIIMetrics.fuelRange.key] {
             let p = ConsultIIMetrics.pollPlan(layoutKeys: [.standard(.coolant), k])
             #expect(p.fast == [0x1201, 0x1102, 0x1206])
             #expect(!p.slow.contains(0x1206))
