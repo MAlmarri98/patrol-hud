@@ -7,6 +7,8 @@ import VehicleState
 struct CompactHeroHeader: View {
     /// Binary visibility (hysteresis decided upstream). Shown = fully opaque, fixed position.
     var shown: Bool
+    /// Smoothed speed digits, shared with the hero gauge.
+    var speedDriver: SpeedReadoutDriver
     var onSelect: (MetricKey) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
@@ -30,32 +32,33 @@ struct CompactHeroHeader: View {
         let blur: CGFloat = reduceMotion ? 0 : CGFloat(4 * (1 - reveal))
 
         VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(speedText)
-                    .font(HUDTheme.numeral(size: 34))
-                    .foregroundStyle(model.speedLimit.isOver ? palette.crit
-                                     : (speed.status == .fresh ? palette.textPrimary : palette.stale))
-                    .lineLimit(1)
-                    .fixedSize()
-                Text("km/h")
-                    .font(HUDTheme.labelFont)
-                    .foregroundStyle(palette.textSecondary)
-                    .fixedSize()
-                if let limit = model.speedLimit.limitKmh {
-                    SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30, approximate: model.speedLimit.limitIsApproximate)
+            TimelineView(.animation(paused: !shown)) { tl in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(speedDriver.text(speed, snapshot: snap, gps: model.speedLimit.gpsFix, now: tl.date))
+                        .font(HUDTheme.numeral(size: 34))
+                        .foregroundStyle(speedDriver.color(speed, isOver: model.speedLimit.isOver, now: tl.date, palette: palette))
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("km/h")
+                        .font(HUDTheme.labelFont)
+                        .foregroundStyle(palette.textSecondary)
+                        .fixedSize()
+                    if let limit = model.speedLimit.limitKmh {
+                        SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30, approximate: model.speedLimit.limitIsApproximate)
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 8)
+                    Text(rpmText)
+                        .font(HUDTheme.numeral(size: 26))
+                        .foregroundStyle(rpm.status == .fresh ? tint : palette.stale)
+                        .shadow(color: palette.glow ? tint.opacity(0.55) : .clear, radius: 6)
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("RPM")
+                        .font(HUDTheme.labelFont)
+                        .foregroundStyle(palette.textSecondary)
                         .fixedSize()
                 }
-                Spacer(minLength: 8)
-                Text(rpmText)
-                    .font(HUDTheme.numeral(size: 26))
-                    .foregroundStyle(rpm.status == .fresh ? tint : palette.stale)
-                    .shadow(color: palette.glow ? tint.opacity(0.55) : .clear, radius: 6)
-                    .lineLimit(1)
-                    .fixedSize()
-                Text("RPM")
-                    .font(HUDTheme.labelFont)
-                    .foregroundStyle(palette.textSecondary)
-                    .fixedSize()
             }
             rpmBar(fraction: rpmFraction, tint: tint)
         }

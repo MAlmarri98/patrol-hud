@@ -22,6 +22,12 @@ enum AppFileLocations {
         return url
     }
 
+    static func accelerationRunsDirectory() -> URL {
+        let url = applicationSupport().appending(path: "AccelerationRuns", directoryHint: .isDirectory)
+        ensureDirectory(url)
+        return url
+    }
+
     /// Creates the directory (if needed) and applies the file protection class. Failures are non-fatal.
     static func ensureDirectory(_ url: URL) {
         let fm = FileManager.default

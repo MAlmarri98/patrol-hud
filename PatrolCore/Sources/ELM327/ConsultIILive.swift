@@ -389,11 +389,14 @@ public actor ConsultIISession {
     private var fastIDs: [UInt16]
     private var slowIDs: [UInt16]
     private var onceIDs: [UInt16]
+    /// Ids read once every `PollScheduler.focusCoolantInterval` seconds, between cycles.
+    private var timedIDs: [UInt16] = []
+    private var timedLast: [UInt16: Date] = [:]
     /// Once ids already attempted this session (not polled again).
     private var onceDone: Set<UInt16> = []
     private var orderedIDs: [UInt16] {
         var ids = fastIDs + slowIDs
-        for id in onceIDs where !ids.contains(id) { ids.append(id) }
+        for id in timedIDs + onceIDs where !ids.contains(id) { ids.append(id) }
         return ids
     }
     private let requestTimeout: Duration
@@ -455,11 +458,14 @@ public actor ConsultIISession {
 
     /// Replaces the poll lists (takes effect from the next cycle). New ids get fresh rows; existing rows are kept.
     /// `once` nil keeps the current once list; once ids already read are not read again.
-    public func setPollIDs(fast: [UInt16], slow: [UInt16], once: [UInt16]? = nil) {
+    /// `timed` ids are read right away and then every 5 s, whatever the cycle length.
+    public func setPollIDs(fast: [UInt16], slow: [UInt16], once: [UInt16]? = nil, timed: [UInt16] = []) {
         fastIDs = fast
         slowIDs = slow
+        timedIDs = timed
+        timedLast = [:]
         if let once { onceIDs = once }
-        for id in fast + slow + onceIDs where rowsByID[id] == nil {
+        for id in fast + slow + timed + onceIDs where rowsByID[id] == nil {
             let c = ConsultIICandidates.candidate(for: id)
             rowsByID[id] = ConsultIIRow(id: id, label: c.label, unit: c.unit, confidence: c.confidence)
         }
@@ -629,7 +635,10 @@ public actor ConsultIISession {
         var failures = 0
         while !Task.isCancelled {
             let pendingOnce = onceIDs.filter { !onceDone.contains($0) }
-            let ids = Self.pollIDs(cycle: cycle, fast: fastIDs, slow: slowIDs, once: pendingOnce)
+            let now = time.now()
+            let due = timedIDs.filter { PollScheduler.focusCoolantDue(last: timedLast[$0], now: now) }
+            for id in due { timedLast[id] = now }
+            let ids = Self.pollIDs(cycle: cycle, fast: fastIDs, slow: slowIDs, once: due + pendingOnce)
             for id in pendingOnce { onceDone.insert(id) }
             if ids.isEmpty {
                 try await time.sleep(for: Self.idlePause)

@@ -58,6 +58,8 @@ public struct VehicleStateReducer: Sendable {
     /// is, so late / round-robin values never flicker to "--". It still becomes "--" when the session leaves
     /// `.polling` (stop / disconnect), and keys never sampled stay missing. Standard OBD keeps `false`.
     public var holdsLastValue: Bool = false
+    /// Replaces the stale limit of coolant only, while it is read less often (acceleration test). nil = class limit.
+    public var coolantStaleAfter: Duration?
 
     public init(staleAfter: [PollClass: Duration] = [
         .fast: .seconds(2), .medium: .seconds(3), .slow: .seconds(10), .verySlow: .seconds(15),
@@ -164,7 +166,8 @@ public struct VehicleStateReducer: Sendable {
     }
 
     private func isFresh(date: Date, key: MetricKey, now: Date) -> Bool {
-        let limit = (staleAfter[pollClass(for: key)] ?? Self.fallbackStaleAfter).timeInterval
+        let override = key == .standard(.coolant) ? coolantStaleAfter : nil
+        let limit = (override ?? staleAfter[pollClass(for: key)] ?? Self.fallbackStaleAfter).timeInterval
         return now.timeIntervalSince(date) < limit
     }
 }

@@ -37,7 +37,14 @@ struct TripListView: View {
             .navigationDestination(for: UUID.self) { id in
                 if let ref = refs.first(where: { $0.id == id }) { TripDetailView(ref: ref) }
             }
-            .toolbar { if !refs.isEmpty { ToolbarItem(placement: .topBarTrailing) { EditButton() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink { AccelerationTestView() } label: {
+                        Label("Acceleration test", systemImage: "stopwatch").labelStyle(.titleAndIcon)
+                    }
+                }
+                if !refs.isEmpty { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
+            }
             .onAppear(perform: reload)
             .refreshable { reload() }
         }

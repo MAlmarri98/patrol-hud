@@ -23,6 +23,11 @@ public struct PollScheduler: Sendable {
     private var items: [PollItem]
     private var last: [MetricKey: Date] = [:]
     private var lastWasFast = false
+    /// Poll this value in every slot (acceleration test), except one coolant read every `focusCoolantInterval`
+    /// so the overheat alert keeps working. Ignored when it is not among the items.
+    public var focus: MetricKey?
+    /// Seconds between coolant reads while a test is on (OBD-II and Consult II).
+    public static let focusCoolantInterval: TimeInterval = 5
 
     /// Only supported/enabled items; never unsupported ones.
     public init(items: [PollItem]) {
@@ -40,6 +45,11 @@ public struct PollScheduler: Sendable {
         }
     }
 
+    static func focusCoolantDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= focusCoolantInterval
+    }
+
     public mutating func remove(_ key: MetricKey) {
         items.removeAll { $0.key == key }
         last[key] = nil
@@ -48,6 +58,11 @@ public struct PollScheduler: Sendable {
     /// nil only when there are no items.
     public mutating func next(now: Date) -> PollItem? {
         guard !items.isEmpty else { return nil }
+        if let focus, let item = items.first(where: { $0.key == focus }) {
+            if let coolant = items.first(where: { $0.key == .standard(.coolant) }),
+               Self.focusCoolantDue(last: last[coolant.key], now: now) { return coolant }
+            return item
+        }
         let fast = items.filter { $0.pollClass == .fast }
         let slower = items.filter { $0.pollClass != .fast }
 

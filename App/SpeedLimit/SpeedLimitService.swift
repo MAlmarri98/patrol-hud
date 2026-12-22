@@ -6,6 +6,14 @@ import CoreLocation
 import Observation
 import VehicleState
 
+/// One GPS speed as reported by the receiver, for the smoothed speed readout.
+struct GPSSpeedFix: Sendable, Equatable {
+    var kmh: Double
+    /// m/s; negative when the receiver cannot tell.
+    var speedAccuracy: Double
+    var date: Date
+}
+
 @MainActor @Observable final class SpeedLimitService: NSObject {
     /// Posted limit of the current road in km/h, nil when unknown, disabled, denied or offline.
     private(set) var limitKmh: Double?
@@ -30,6 +38,8 @@ import VehicleState
     @ObservationIgnored private var isDemo = false
     @ObservationIgnored private var fixAccuracy: Double?
     @ObservationIgnored private var fixDate: Date?
+    /// Latest GPS speed; nil when stopped, invalid or in demo. Not observed: the speed readout reads it every frame.
+    @ObservationIgnored private(set) var gpsFix: GPSSpeedFix?
     @ObservationIgnored private var requestDate: Date?
     @ObservationIgnored private var requestOutcome: OverpassOutcome?
     @ObservationIgnored private var cachedAreaMeters: Double?
@@ -165,6 +175,7 @@ import VehicleState
         gpsSpeedKmh = nil
         courseDegrees = nil
         fixDate = nil
+        gpsFix = nil
         fixAccuracy = nil
         nearest = nil
         setResult(nil)
@@ -185,13 +196,14 @@ import VehicleState
         }
     }
 
-    fileprivate func received(lat: Double, lon: Double, speedMps: Double, course: Double, accuracy: Double, date: Date) {
+    fileprivate func received(lat: Double, lon: Double, speedMps: Double, speedAccuracy: Double, course: Double, accuracy: Double, date: Date) {
         guard running else { return }
         fixAccuracy = accuracy
         fixDate = date
         let point = GeoPoint(lat: lat, lon: lon)
         lastLocation = point
         gpsSpeedKmh = speedMps >= 0 ? speedMps * 3.6 : nil
+        gpsFix = speedMps >= 0 && !isDemo ? GPSSpeedFix(kmh: speedMps * 3.6, speedAccuracy: speedAccuracy, date: date) : nil
         courseDegrees = course >= 0 ? course : nil
         if cache.covers(point, marginMeters: SpeedLimitResolver.areaCacheMarginMeters) {
             recompute()
@@ -313,9 +325,9 @@ extension SpeedLimitService: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last, loc.horizontalAccuracy >= 0 else { return }
         let lat = loc.coordinate.latitude, lon = loc.coordinate.longitude
-        let speed = loc.speed, course = loc.course
+        let speed = loc.speed, speedAccuracy = loc.speedAccuracy, course = loc.course
         let acc = loc.horizontalAccuracy, date = loc.timestamp
-        Task { @MainActor in self.received(lat: lat, lon: lon, speedMps: speed, course: course, accuracy: acc, date: date) }
+        Task { @MainActor in self.received(lat: lat, lon: lon, speedMps: speed, speedAccuracy: speedAccuracy, course: course, accuracy: acc, date: date) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {

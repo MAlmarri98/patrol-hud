@@ -99,6 +99,16 @@ enum MainSession: Sendable {
 
     let trips: any TripStore
 
+    /// The current or last acceleration test (nil before the first one).
+    private(set) var acceleration: AccelerationTest?
+    /// Saved acceleration runs, newest first (filled when the test screen opens).
+    private(set) var accelerationHistory: [AccelerationRun] = []
+    @ObservationIgnored private let accelerationRuns: AccelerationRunStore
+    @ObservationIgnored private lazy var accelerationGPS = AccelerationGPS()
+    /// RPM is not polled during a test: until this time a missing RPM does not count as a stopped engine.
+    @ObservationIgnored private var engineHoldUntil: Date?
+    @ObservationIgnored private var pollChange: Task<Void, Never>?
+
     private var storedSettings: AppSettings
     private let settingsStore: SettingsStore
     @ObservationIgnored private var sinks: [any SnapshotSink] = []
@@ -127,9 +137,11 @@ enum MainSession: Sendable {
     @ObservationIgnored private var requestedAuthorization = false
 
     /// Internal so AppTests can build an isolated model.
-    init(settingsStore: SettingsStore, trips: any TripStore) {
+    init(settingsStore: SettingsStore, trips: any TripStore, accelerationRuns: AccelerationRunStore? = nil) {
         self.settingsStore = settingsStore
         self.trips = trips
+        self.accelerationRuns = accelerationRuns
+            ?? AccelerationRunStore(directory: AppFileLocations.accelerationRunsDirectory())
         let raw = settingsStore.load()
         // Repair stale slots (e.g. OBD-only metrics or removed values in a Consult layout) and persist the fix.
         let loaded = raw.reconcilingLayout(from: nil)
@@ -316,6 +328,7 @@ enum MainSession: Sendable {
     /// Stops whichever main session is active (OBD-II, demo or Consult II).
     private func beginStopSession() {
         guard let s = active else { return }
+        stopAccelerationTest(.signalLost)
         active = nil
         simulator = nil
         eventTask?.cancel(); eventTask = nil
@@ -354,6 +367,7 @@ enum MainSession: Sendable {
         case .state(let st):
             sessionState = st
             updateScreenAwake()
+            if st != .polling { stopAccelerationTest(.signalLost) }
         case .diagnostics(let d):
             diagnostics = d
         case .protocolLearned(let p):
@@ -367,6 +381,9 @@ enum MainSession: Sendable {
             break
         case .sample(let sample):
             let now = Date.now
+            if sample.key == .standard(.speed) {
+                feedAcceleration(AccelerationPoint(time: sample.date, kmh: sample.value, source: .car))
+            }
             let engine = currentEngine(now: now)
             if engine != lastEngine {
                 lastEngine = engine
@@ -388,6 +405,7 @@ enum MainSession: Sendable {
         }
         if let te = tripRecorder.tick(engine: engine, now: now) { handle(trip: te) }
         advanceFuel(now: now)
+        updateAcceleration { $0.tick(now: now) }
         publish(transitions: transitions)
     }
 
@@ -445,7 +463,94 @@ enum MainSession: Sendable {
     }
 
     private func currentEngine(now: Date) -> EngineStatus {
-        reducer.snapshot(now: now, alerts: alertEngine.active).engine
+        let engine = reducer.snapshot(now: now, alerts: alertEngine.active).engine
+        if engine == .unknown, let hold = engineHoldUntil, now < hold { return lastEngine }
+        return engine
+    }
+
+    // MARK: Acceleration test
+
+    /// Arms the test and polls speed, plus coolant every 5 s, until it ends. Reading only, like all polling.
+    func startAccelerationTest() {
+        guard sessionState == .polling, acceleration?.phase.isActive != true else { return }
+        acceleration = AccelerationTest(now: .now)
+        engineHoldUntil = .distantFuture
+        applyPollPlan()
+        // A demo drive has nothing to do with where the phone is.
+        if !reducer.isDemo {
+            accelerationGPS.start { [weak self] point in self?.feedAcceleration(point) }
+        }
+        appendLog(.info, .session, "Acceleration test armed (polling speed, coolant every 5 s)")
+    }
+
+    /// Ends an active test; times already reached are kept and saved.
+    func stopAccelerationTest(_ reason: AccelerationCancelReason = .user) {
+        updateAcceleration { $0.cancel(reason) }
+    }
+
+    func reloadAccelerationHistory() {
+        accelerationHistory = accelerationRuns.list()
+    }
+
+    func deleteAccelerationRun(_ id: UUID) {
+        do { try accelerationRuns.delete(id) } catch {
+            appendLog(.error, .session, "Could not delete acceleration run: \(error.localizedDescription)")
+        }
+        reloadAccelerationHistory()
+    }
+
+    private func feedAcceleration(_ point: AccelerationPoint) {
+        updateAcceleration { $0.add(point) }
+    }
+
+    private func updateAcceleration(_ change: (inout AccelerationTest) -> Void) {
+        guard var test = acceleration, test.phase.isActive else { return }
+        change(&test)
+        acceleration = test
+        guard !test.phase.isActive else { return }
+
+        accelerationGPS.stop()
+        engineHoldUntil = Date.now.addingTimeInterval(5)  // until RPM is being read again
+        applyPollPlan()
+        appendLog(.info, .session, "Acceleration test ended, normal polling restored")
+        // Simulated runs are never saved.
+        guard test.phase == .finished, !reducer.isDemo else { return }
+        do {
+            try accelerationRuns.save(AccelerationRun(date: test.startedAt ?? .now, results: test.results,
+                                                      source: test.source))
+        } catch {
+            appendLog(.error, .session, "Could not save acceleration run: \(error.localizedDescription)")
+        }
+        reloadAccelerationHistory()
+    }
+
+    /// Sends the poll lists that fit the moment: speed plus coolant every 5 s during an acceleration
+    /// test (the overheat alert must keep working), otherwise the normal plan.
+    private func applyPollPlan() {
+        let testing = acceleration?.phase.isActive == true
+        reducer.coolantStaleAfter = testing ? .seconds(15) : nil
+        switch active {
+        case .consult(let c, _):
+            let plan = Self.consultPollPlan(storedSettings)
+            let fast: [UInt16] = testing ? [0x1102] : plan.fast
+            let slow: [UInt16] = testing ? [] : plan.slow
+            let timed: [UInt16] = testing ? [0x1101] : []
+            enqueuePollChange { await c.setPollIDs(fast: fast, slow: slow, timed: timed) }
+        case .obd(let s):
+            let focus: MetricKey? = testing ? .standard(.speed) : nil
+            enqueuePollChange { await s.setPollFocus(focus) }
+        case nil:
+            break
+        }
+    }
+
+    /// Keeps poll changes in order (separate tasks could overtake each other).
+    private func enqueuePollChange(_ change: @escaping @Sendable () async -> Void) {
+        let previous = pollChange
+        pollChange = Task {
+            await previous?.value
+            await change()
+        }
     }
 
     private func handle(trip event: TripEvent) {
@@ -593,11 +698,8 @@ enum MainSession: Sendable {
             Task { await s.update(settings: sessionSettings) }
         }
         if old.keepAwake != new.keepAwake { updateScreenAwake() }
-        if old.layout != new.layout || old.alerts.rules != new.alerts.rules, case .consult(let c, _)? = active {
-            let plan = Self.consultPollPlan(new)
-            let fast: [UInt16] = plan.fast
-            let slow: [UInt16] = plan.slow
-            Task { await c.setPollIDs(fast: fast, slow: slow) }
+        if old.layout != new.layout || old.alerts.rules != new.alerts.rules, isConsultSession {
+            applyPollPlan()
         }
 
         if active != nil, !canStartNormalSession {

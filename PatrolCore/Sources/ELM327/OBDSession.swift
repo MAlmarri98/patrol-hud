@@ -82,6 +82,7 @@ public actor OBDSession {
     private var diag = Diagnostics()
     private var meter = SampleRateMeter()
     private var scheduler = PollScheduler(items: [])
+    private var pollFocus: MetricKey?
     private var noDataCounts: [MetricKey: Int] = [:]
     private var customByID: [UUID: CustomPID] = [:]
     private var lastRPM: Sample?
@@ -127,6 +128,13 @@ public actor OBDSession {
         failJobs()
         scheduler = PollScheduler(items: [])
         emit(.state(.idle))
+    }
+
+    /// Polls `key` as fast as the adapter answers, plus coolant every 5 s, until called with nil. Survives reconnects.
+    public func setPollFocus(_ key: MetricKey?) {
+        pollFocus = key
+        scheduler.focus = key
+        wake()
     }
 
     /// Custom PIDs, enabled metrics.
@@ -573,6 +581,7 @@ public actor OBDSession {
             }
         }
         scheduler = PollScheduler(items: items)
+        scheduler.focus = pollFocus
         noDataCounts = [:]
         diag.voltageSource = voltage
     }

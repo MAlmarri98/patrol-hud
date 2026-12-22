@@ -54,6 +54,21 @@ import ELM327
         #expect(s4.reading(coolantKey).value == nil)
     }
 
+    @Test func coolantStaleOverrideAppliesToCoolantOnly() {
+        var r = polling()
+        r.apply(.sample(sample(coolantKey, 110, 0)))
+        r.apply(.sample(sample(voltageKey, 14.1, 0)))
+        r.coolantStaleAfter = .seconds(15)
+        let during = r.snapshot(now: at(12), alerts: [])
+        #expect(during.reading(coolantKey).value == 110)
+        #expect(during.reading(voltageKey).status == .stale)
+        let late = r.snapshot(now: at(15), alerts: [])
+        #expect(late.reading(coolantKey).status == .stale)
+        r.coolantStaleAfter = nil
+        let after = r.snapshot(now: at(12), alerts: [])
+        #expect(after.reading(coolantKey).status == .stale)
+    }
+
     @Test func newSampleMakesItFreshAgain() {
         var r = polling()
         r.apply(.sample(sample(rpmKey, 2000, 0)))

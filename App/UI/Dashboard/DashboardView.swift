@@ -15,6 +15,7 @@ struct DashboardView: View {
     @State private var mutedUntil: Date?
     @State private var visible = false
     @State private var heroDidLongPress = false
+    @State private var speedDriver = SpeedReadoutDriver()
     /// 0 = hero gauge fully visible, 1 = hero scrolled away and the compact header is shown.
     @State private var collapse: Double = 0
     /// Compact header shown (binary, with hysteresis) so it never rests mid-fade.
@@ -80,7 +81,7 @@ struct DashboardView: View {
                         if shown != headerShown { headerShown = shown }
                     }
                     .overlay(alignment: .top) {
-                        CompactHeroHeader(shown: headerShown, onSelect: select)
+                        CompactHeroHeader(shown: headerShown, speedDriver: speedDriver, onSelect: select)
                             .padding(.horizontal, margin)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: headerShown)
                     }
@@ -112,7 +113,7 @@ struct DashboardView: View {
         let regular = size.width >= 400
         let hero = portraitHero(size, contentWidth: contentWidth)
         return VStack(spacing: HUDTheme.gap) {
-            collapsingHero(RPMArcGauge(maxSpeedFont: 88, onSelect: heroSelect)
+            collapsingHero(RPMArcGauge(maxSpeedFont: 88, speedDriver: speedDriver, onSelect: heroSelect)
                 .frame(width: hero, height: hero)
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
             HStack(spacing: HUDTheme.gap) {
@@ -139,7 +140,7 @@ struct DashboardView: View {
                 SideGauge(key: layout.left, style: .card, sweepDelay: 0.15,
                           onSelect: select, onLongPress: openPicker)
                     .frame(width: flankWidth)
-                collapsingHero(RPMArcGauge(maxSpeedFont: 104, onSelect: heroSelect)
+                collapsingHero(RPMArcGauge(maxSpeedFont: 104, speedDriver: speedDriver, onSelect: heroSelect)
                     .frame(width: hero, height: hero)
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
                     .frame(maxWidth: .infinity)

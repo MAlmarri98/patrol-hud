@@ -6,6 +6,8 @@ import VehicleState
 struct RPMArcGauge: View {
     /// Largest speed numeral (88 pt portrait, 104 pt landscape).
     var maxSpeedFont: CGFloat = 88
+    /// Smoothed speed digits, shared with the compact header.
+    var speedDriver: SpeedReadoutDriver
     var onSelect: (MetricKey) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
@@ -46,10 +48,9 @@ struct RPMArcGauge: View {
                 ZStack {
                     ArcGaugeCanvas(spec: spec, state: state)
                     VStack(spacing: 0) {
-                        Text(speedText)
+                        Text(speedDriver.text(speed, snapshot: snap, gps: model.speedLimit.gpsFix, now: tl.date))
                             .font(HUDTheme.numeral(size: speedFont))
-                            .foregroundStyle(model.speedLimit.isOver ? palette.crit
-                                             : (speed.status == .fresh ? palette.textPrimary : palette.stale))
+                            .foregroundStyle(speedDriver.color(speed, isOver: model.speedLimit.isOver, now: tl.date, palette: palette))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         HStack(spacing: 8) {

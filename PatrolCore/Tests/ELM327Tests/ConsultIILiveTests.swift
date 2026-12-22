@@ -129,6 +129,15 @@ import PIDDecoding
     }
 }
 
+/// Clock that only moves when told to; sleeps are real so request timeouts never fire early.
+private final class SteppingTime: TimeSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_800_000_000)
+    func now() -> Date { lock.withLock { date } }
+    func move(_ seconds: Double) { lock.withLock { date += seconds } }
+    func sleep(for duration: Duration) async throws { try await Task.sleep(for: duration) }
+}
+
 @Suite struct ConsultIISessionTests {
     static let replies: [String: String] = [
         "2212011": "85FC10621201006369",
@@ -202,6 +211,49 @@ import PIDDecoding
         let lists = await session.pollLists()
         #expect(lists.fast == [0x1101])
         #expect(lists.slow.isEmpty)
+    }
+
+    /// Acceleration test lists: speed every cycle, coolant by the clock, then back to the normal lists.
+    @Test func timedCoolantIsReadEveryFiveSecondsBetweenSpeedReads() async {
+        let transport = makeTransport()
+        let time = SteppingTime()   // stands still until moved
+        let session = ConsultIISession(transport: transport, time: time, requestTimeout: .seconds(2),
+                                       fastIDs: [0x1102], slowIDs: [], onceIDs: [])
+        func coolantReads(after mark: Int) -> Int {
+            transport.sent.dropFirst(mark).filter { $0 == "2211011" }.count
+        }
+        await session.start()
+        let running = await waitFor { transport.sent.last == "2211021" }
+        #expect(running)
+
+        await session.setPollIDs(fast: [0x1102], slow: [], timed: [0x1101])
+        let mark = transport.sent.count
+        for expected in 1...3 {
+            let read = await waitFor { transport.sent.dropFirst(mark).filter { $0 == "2211011" }.count == expected }
+            #expect(read)
+            time.move(4.9)
+            let early = transport.sent.count
+            let more = await waitFor { transport.sent.count >= early + 20 }
+            #expect(more)
+            let stillSame = coolantReads(after: mark)
+            #expect(stillSame == expected)   // not due yet: speed only
+            if expected < 3 { time.move(0.2) }
+        }
+        let rows = await session.snapshot()
+        let coolantRow = rows.first { $0.id == 0x1101 }
+        #expect(coolantRow?.sampleCount == 3)   // the app gets the value from the snapshot
+        let focused = Set(transport.sent.dropFirst(mark))
+        #expect(focused == ["2211021", "2211011"])
+
+        await session.setPollIDs(fast: [0x1201, 0x1102], slow: [0x1101, 0x1103])
+        let restored = transport.sent.count
+        let normal = await waitFor { transport.sent.count >= restored + 24 }
+        #expect(normal)
+        await session.stop()
+        let tail = Array(transport.sent.dropFirst(restored + 3).prefix(18))
+        let coolantCount = tail.filter { $0 == "2211011" }.count
+        #expect(coolantCount == 3)   // one slow id per 3-request cycle, alternating with voltage
+        #expect(Set(tail) == ["2212011", "2211021", "2211011", "2211031"])
     }
 
     @Test func scriptedInitRetryKeepaliveAndPollCadence() async {
