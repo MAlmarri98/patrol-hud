@@ -14,6 +14,8 @@ struct DashboardPager<Main: View, Extra: View>: View {
     @Binding var isMoving: Bool
     var isEditing: Bool
     var width: CGFloat
+    /// The tab bar is hidden sideways, so no edge effect may dim the bottom.
+    var isSideways: Bool
     var main: Main
     var extra: Extra
 
@@ -22,12 +24,13 @@ struct DashboardPager<Main: View, Extra: View>: View {
     /// Where the scroll view is, or is already heading.
     @State private var shown: DashboardPageID
 
-    init(page: Binding<DashboardPageID>, isMoving: Binding<Bool>, isEditing: Bool, width: CGFloat,
+    init(page: Binding<DashboardPageID>, isMoving: Binding<Bool>, isEditing: Bool, width: CGFloat, isSideways: Bool,
          @ViewBuilder main: () -> Main, @ViewBuilder extra: () -> Extra) {
         _page = page
         _isMoving = isMoving
         self.isEditing = isEditing
         self.width = width
+        self.isSideways = isSideways
         self.main = main()
         self.extra = extra()
         _position = State(initialValue: ScrollPosition(id: page.wrappedValue, anchor: .leading))
@@ -55,6 +58,7 @@ struct DashboardPager<Main: View, Extra: View>: View {
         .scrollPosition($position)
         .scrollIndicators(.hidden)
         .scrollDisabled(isEditing)
+        .scrollEdgeEffectHidden(isSideways, for: .all)
         .clipShape(SideClip())
         .onScrollPhaseChange { _, phase, context in
             let moving = phase != .idle

@@ -52,8 +52,8 @@ struct SideGauge: View {
                 case .tile: tileContent(info: info, reading: reading, level: level, rules: rules)
                 case .compactCard(let fit, _):
                     compactCard(fit: fit, info: info, reading: reading, level: level, rules: rules)
-                case .compactTile(let fit, _):
-                    compactTile(fit: fit, info: info, reading: reading, level: level, rules: rules)
+                case .compactTile(let fit, let height):
+                    compactTile(fit: fit, height: height, info: info, reading: reading, level: level, rules: rules)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: fixedHeight, alignment: fixedHeight == nil ? .top : .center)
@@ -71,7 +71,7 @@ struct SideGauge: View {
         .accessibilityLabel(info.name)
         .accessibilityValue(accessibilityValue(info: info, reading: reading, level: level))
         .accessibilityHint("Opens details")
-        .modifier(CompactLargeContent(isOn: isCompactCard, title: "\(info.label) \(info.text(reading)) \(info.unit)"))
+        .modifier(CompactLargeContent(isOn: isCompactCard, title: "\(info.name) \(info.text(reading)) \(info.unit)"))
     }
 
     private var padding: CGFloat {
@@ -107,9 +107,10 @@ struct SideGauge: View {
         if case .compactCard = style { true } else { false }
     }
 
-    /// Fuel economy and range are estimates; upright they have their own cards that say so.
+    /// The short labels leave out "(approx.)", so the value itself says it is an estimate.
     private var isFuelEstimate: Bool {
-        isCompact && (key == ConsultIIMetrics.fuelEconomy.key || key == ConsultIIMetrics.fuelRange.key)
+        isCompact && [ConsultIIMetrics.fuelEconomy, ConsultIIMetrics.fuelRange, ConsultIIMetrics.instFuel,
+                      ConsultIIMetrics.fuelUsed].contains { $0.key == key }
     }
 
     /// Fuel economy switches to L/h at standstill.
@@ -121,6 +122,7 @@ struct SideGauge: View {
 
     private func resolvedInfo(_ settings: AppSettings) -> MetricInfo {
         var info = MetricInfo.info(for: key, settings: settings)
+        if isCompact { info.label = info.compactLabel }
         if showsLitersPerHour { info.unit = "L/h" }
         return info
     }
@@ -186,26 +188,36 @@ struct SideGauge: View {
     }
 
     /// Label and value side by side, or the label on top in narrow columns and at large text sizes.
-    private func compactTile(fit: LandscapeFit, info: MetricInfo, reading: Reading, level: HUDSeverity,
+    private func compactTile(fit: LandscapeFit, height: CGFloat, info: MetricInfo, reading: Reading, level: HUDSeverity,
                              rules: [ThresholdRule]) -> some View {
         let large = typeSize.isAccessibilitySize
+        // Beside the value, a long unit such as L/100 km would take the label's room.
+        let unitUnderLabel = fit.tileIsOneRow && info.unit.count > 4
         let label = HStack(spacing: 4) {
-            Text(info.label)
-                .font(.system(size: large ? 17 : fit.tileLabelSize, weight: .semibold))
-                .foregroundStyle(palette.textSecondary)
-                .lineLimit(fit.tileIsOneRow || large ? 2 : 1)
-                .minimumScaleFactor(0.75)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(info.label)
+                    .font(.system(size: large ? 17 : fit.tileLabelSize, weight: .semibold))
+                    .lineLimit((fit.tileIsOneRow && !unitUnderLabel) || large ? 2 : 1)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.leading)
+                if unitUnderLabel {
+                    Text(info.unit)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .foregroundStyle(palette.textSecondary)
             severityIcon(level)
         }
         let value = HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(compactText(info, reading))
-                .font(.system(size: fit.tileValueSize, weight: .semibold).monospacedDigit())
+                .font(.system(size: fit.tileValueSize(height: height), weight: .semibold).monospacedDigit())
                 .foregroundStyle(compactColor(reading, level))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .layoutPriority(1)
-            if !info.unit.isEmpty {
+            if !info.unit.isEmpty, !unitUnderLabel {
                 Text(info.unit)
                     .font(.system(size: fit.tileUnitSize, weight: .medium))
                     .foregroundStyle(palette.textSecondary)

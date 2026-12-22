@@ -123,6 +123,10 @@ struct WidgetPageView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
+        // Sideways the scroll view may still reserve or blur the place of the hidden tab bar: only the top may cut.
+        .scrollEdgeEffectHidden(landscape != nil, for: .all)
+        .scrollClipDisabled(landscape != nil)
+        .clipShape(TopClip(isOn: landscape != nil))
         .contentMargins(.bottom, landscape.map { CGFloat($0.fit.bottomMargin) } ?? 16, for: .scrollContent)
         .accessibilityLabel("My page")
         .safeAreaInset(edge: .bottom, spacing: 0) { bars }
@@ -340,5 +344,15 @@ private struct WidgetPageSpeed: View {
         Image(systemName: "exclamationmark.triangle.fill")
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(palette.crit)
+    }
+}
+
+/// Cuts scrolled cards below the page header and nowhere else. Off = cuts nothing (upright).
+private struct TopClip: Shape {
+    var isOn: Bool
+    func path(in rect: CGRect) -> Path {
+        var r = rect.insetBy(dx: -500, dy: -500)
+        if isOn { r = CGRect(x: r.minX, y: rect.minY, width: r.width, height: r.maxY - rect.minY) }
+        return Path(r)
     }
 }

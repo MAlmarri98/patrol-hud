@@ -6,15 +6,26 @@ public struct LandscapeFit: Equatable, Sendable {
         public let tileCount: Int
         /// 0 without tiles.
         public let tileHeight: Double
-        /// Visible height below the gauge when there is no message.
+        /// Visible height below the gauge. A message never takes any of it.
         public let tileArea: Double
 
-        /// A message above the tiles also costs its 6 pt gap.
-        public func scrolls(messageHeight: Double = 0) -> Bool {
+        /// False = the tiles are shown in full, without a scroll view.
+        public func scrolls() -> Bool {
             guard tileCount > 0 else { return false }
             let tiles = Double(tileCount) * tileHeight + LandscapeFit.gap * Double(tileCount - 1)
-            let message = messageHeight > 0 ? messageHeight + LandscapeFit.gap : 0
-            return tiles + message > tileArea
+            return tiles > tileArea
+        }
+    }
+
+    /// The leading side gauge. It gives up height to a message, so the tiles below never move.
+    public struct Gauge: Equatable, Sendable {
+        public let height: Double
+        /// False = too low for the arc: drawn like a tile (label, value, scale).
+        public let showsArc: Bool
+
+        public init(height: Double, showsArc: Bool) {
+            self.height = height
+            self.showsArc = showsArc
         }
     }
 
@@ -22,6 +33,8 @@ public struct LandscapeFit: Equatable, Sendable {
         public let stopHasText, showsCustomise: Bool
     }
 
+    /// Height of the message under the leading side gauge.
+    public static let messageHeight = 44.0
     public static let cornerHeight = 44.0, gap = 6.0, heroGap = 8.0, pageTwoTop = 50.0, pageTwoGap = 8.0
 
     private static let minimumColumn = 120.0, minimumGauge = 94.0, minimumTile = 50.0, largeTextTile = 80.0
@@ -116,7 +129,7 @@ public struct LandscapeFit: Equatable, Sendable {
         sideLabelSize = wide ? 14 : 12
         let oneRow = wide && !largeText
         tileIsOneRow = oneRow
-        tileValueSize = Self.whole(oneRow ? min(0.60 * tile, 48) : min(tile - 24, 32))
+        tileValueSize = Self.tileValueSize(height: tile, oneRow: oneRow)
         tileUnitSize = wide ? 15 : 12
         tileLabelSize = wide ? 14 : 12
 
@@ -135,6 +148,21 @@ public struct LandscapeFit: Equatable, Sendable {
         let icons = pages > 1 ? 4.0 : 3.0
         let iconsOnly = icons * item + (icons - 1) * Self.gap
         return TrailingCorner(stopHasText: iconsOnly + item <= corner, showsCustomise: iconsOnly <= corner)
+    }
+
+    public func leadingGauge(hasMessage: Bool) -> Gauge {
+        guard hasMessage else { return Gauge(height: leadingGaugeHeight, showsArc: true) }
+        let height = max(0, leadingGaugeHeight - Self.messageHeight - Self.gap)
+        return Gauge(height: height, showsArc: Self.arc(width: column, height: height) >= gaugeArc)
+    }
+
+    /// Value size for one tile. Lower than `tileValueSize` only when the tile is lower than the others.
+    public func tileValueSize(height: Double) -> Double {
+        min(tileValueSize, Self.tileValueSize(height: height, oneRow: tileIsOneRow))
+    }
+
+    private static func tileValueSize(height: Double, oneRow: Bool) -> Double {
+        whole(oneRow ? min(0.60 * height, 48) : min(height - 24, 32))
     }
 
     /// Side of the gauge arc inside a card of this size. Also used by the round gauges of page 2.

@@ -171,10 +171,27 @@ import Testing
         #expect(f(9).leading.scrolls() && f(9).trailing.scrolls())
     }
 
-    @Test func messageOnlyScrollsItsColumn() {
-        let f = Self.fit(Self.phone844)
-        #expect(f.leading.scrolls(messageHeight: 48))
-        #expect(!f.trailing.scrolls())
+    /// Gauge, gap and message take exactly the gauge's own height, so a message never moves or hides a tile.
+    @Test(arguments: phones + rows.map(\.screen)) func messageLeavesTheTilesAlone(_ s: Screen) {
+        for n in 0...8 {
+            let f = Self.fit(s, tiles: n)
+            let plain = f.leadingGauge(hasMessage: false)
+            let g = f.leadingGauge(hasMessage: true)
+            #expect(plain.height == f.leadingGaugeHeight && plain.showsArc)
+            #expect(g.height + LandscapeFit.gap + LandscapeFit.messageHeight == f.leadingGaugeHeight)
+            #expect(g.height >= 44)
+            if g.showsArc { #expect(g.height >= f.gaugeArc * 0.92 + 11) }
+            // The value stays readable, and real tiles keep their type size.
+            #expect(n == 0 || g.showsArc || f.tileValueSize(height: g.height) >= 20)
+            #expect(f.tileValueSize(height: f.leading.tileHeight) == f.tileValueSize)
+        }
+    }
+
+    @Test func messageShrinksTheGaugeAt844() {
+        let six = Self.fit(Self.phone844).leadingGauge(hasMessage: true)
+        #expect(six.height == 92 && !six.showsArc)
+        let none = Self.fit(Self.phone844, tiles: 0).leadingGauge(hasMessage: true)
+        #expect(none.height == 265 && none.showsArc)
     }
 
     @Test func trailingCorner() {

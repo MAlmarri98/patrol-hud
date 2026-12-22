@@ -13,6 +13,8 @@ public struct ConsultIIExtraMetric: Sendable, Equatable {
     public let decimals: Int
 
     public var key: MetricKey { .custom(id) }
+    /// Short label for the narrow sideways gauges, 10 characters at most. "?" = unconfirmed.
+    public var compactLabel: String { ConsultIIMetrics.compactLabels[id] ?? name }
 }
 
 /// One entry of the Consult gauge picker list.
@@ -76,6 +78,18 @@ public enum ConsultIIMetrics {
     public static let derived: [ConsultIIExtraMetric] = [horsepower, fuelEconomy, instFuel, fuelUsed, fuelRange]
     /// Derived keys that need the fuel model (injection pulse, airflow, speed, RPM).
     static let fuelKeys: Set<MetricKey> = [fuelEconomy.key, instFuel.key, fuelUsed.key, fuelRange.key]
+
+    static let compactLabels: [UUID: String] = {
+        let byID: [UInt16: String] = [
+            0x1204: "MAF volts", 0x1221: "MAF low", 0x1222: "MAF high", 0x1124: "STFT B2", 0x1126: "LTFT B2",
+            0x1147: "STFT low", 0x1148: "STFT high", 0x1206: "Inj. #1", 0x1207: "Inj. #2", 0x1208: "Base inj.",
+            0x121B: "Base high", 0x121C: "Base low", 0x120D: "Pedal 1", 0x120E: "Pedal 2", 0x120F: "TPS 1",
+            0x1210: "TPS 2", 0x110D: "Idle set", 0x1150: "O2 heater", 0x1118: "O2 B1?", 0x1119: "O2 B2?",
+            0x1108: "Ign. raw?", 0x1110: "Idle raw?",
+            0xF001: "HP est.", 0xF002: "Economy", 0xF003: "Inst. fuel", 0xF004: "Fuel used", 0xF005: "Range",
+        ]
+        return Dictionary(uniqueKeysWithValues: byID.map { (uuid($0.key), $0.value) })
+    }()
 
     /// Consult ids a derived key needs polled while it is on the layout.
     public static func dependencies(of key: MetricKey) -> [UInt16] {

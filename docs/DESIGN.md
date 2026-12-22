@@ -406,7 +406,7 @@ Before and after at 844 x 390 ("before" is estimated from the client's photo):
 
 **Compact variants, sideways only**
 - Side gauge: card fills C x G, padding 6. The label sits in the arc's bottom opening, so the arc uses the whole card. Arc stroke 0.07 x S. No caption line. The 132 minimum does not apply.
-- Tile, C >= 160: one row, label left (up to 2 lines), value and unit right, standard-width digits. C < 160: label above value, 2 pt top and bottom. 3 pt scale along the bottom edge. Severity icon beside the label, its space always reserved. Stale is `--`; the age is in the detail sheet.
+- Tile, C >= 160: one row, label left (up to 2 lines), value and unit right, standard-width digits. C < 160: label above value, 2 pt top and bottom. 3 pt scale along the bottom edge. Short labels ("Inst. fuel", 10 characters at most, "?" = unconfirmed); one row puts a long unit such as L/100 km under the label. Severity icon beside the label, its space always reserved. Stale is `--`; the age is in the detail sheet.
 - Fuel economy and fuel range become normal compact tiles with "≈" before the value. The chart and Refuel card stay in the upright view; Refuel is also in Settings.
 
 ### 16.3 Safe areas
@@ -430,9 +430,9 @@ Each corner is at most `K` wide, 44 high, gaps 6, top aligned with the dial. Alw
 - **Menu** (native menu): Trips, Faults, Diagnostics, Settings | Customise gauges ("Edit My page" on page 2) | Turn upright, Turn the other way round.
 
 ### 16.5 Alerts, speed limit, overflow
-- **Message slot**: one slot in the leading column between side gauge and tiles, `C` wide, height 0 when empty. Priority: vehicle alert (section 7, min 48, wraps, tap to mute), then connection text when the capsule shows only a symbol (min 32), then the turn-round strip (16.6). It shortens only that column's tile area. Hero, corners and side gauges never move or resize.
+- **Message slot**: one slot in the leading column between side gauge and tiles, `C` wide, 44 high on page 1, absent when empty. Priority: vehicle alert (section 7, two short lines on page 1, tap to mute), then connection text when the capsule shows only a symbol, then the turn-round strip (16.6). The leading side gauge gives up the height and is drawn like a tile when too low for its arc. Tiles, hero, corners and the trailing gauge never move or resize.
 - **Speed-limit sign and over-limit speed**: inside the hero exactly as in section 6: sign beside km/h at max(D x 0.11, 28), digits `crit` plus the reserved triangle.
-- **Overflow rule**: only the tile areas scroll, vertically, each column by itself, when a message, large type or more than six tiles make them overflow. Tiles keep their height; a 16 pt fade at the bottom edge is the cue.
+- **Overflow rule**: tiles that fit are a plain stack, no scroll view. Only when large type, a short screen or more than six tiles make them overflow does that column scroll by itself. Tiles keep their height; a 16 pt fade at the bottom edge is the cue.
 - Hero collapse and the compact header are off sideways.
 - **Not connected**: same sizes, `--` in every value. No area collapses or stays empty.
 
@@ -480,7 +480,7 @@ First row in **Display**. Applies to the **Dashboard tab only** (both pages), an
 | Start / Stop | "Start" / "Stop" | also when icon only |
 
 - Rotate has custom actions Automatic, Upright, Sideways. After a turn, announce "Sideways view" or "Upright view" and keep focus on the rotate button. With VoiceOver on, the turn-round strip stays until dismissed.
-- **Motion**: the system turn only; the layout switches without its own animation and the launch sweep does not replay. The message slot opens in 0.25 s. **Reduce Motion**: the slot fades, tiles move at once, no added movement during a turn.
+- **Motion**: the system turn only; the layout switches without its own animation and the launch sweep does not replay. The message slot opens in 0.25 s. **Reduce Motion**: the slot fades, the gauge resizes at once, no added movement during a turn.
 
 ### 16.10 Checks
 - [ ] All six sizes in 16.2, notch or Dynamic Island on either side, equal and unequal insets: hero, corners and side gauges fully visible, nothing under the cutout, six tiles without scrolling.

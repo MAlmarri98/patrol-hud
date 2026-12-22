@@ -17,6 +17,12 @@ struct MetricInfo {
     var bands: [ArcBand]
     var supportsCode: UInt8?
 
+    /// Label for the narrow sideways gauges.
+    var compactLabel: String {
+        guard case .custom(let id) = key, let x = ConsultIIMetrics.extra(for: id) else { return label }
+        return x.compactLabel
+    }
+
     func fraction(_ v: Double) -> Double {
         let span = range.upperBound - range.lowerBound
         guard span > 0, v.isFinite else { return 0 }

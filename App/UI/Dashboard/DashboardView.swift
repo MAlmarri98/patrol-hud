@@ -71,7 +71,7 @@ struct DashboardView: View {
                         mainPage(layout: layout, size: geo.size, margin: margin, fit: fit, message: message)
                     } else {
                         DashboardPager(page: $page, isMoving: $pagesMoving, isEditing: isEditingPage,
-                                       width: geo.size.width) {
+                                       width: geo.size.width, isSideways: fit != nil) {
                             mainPage(layout: layout, size: geo.size, margin: margin, fit: fit, message: message)
                                 .environment(\.heldSnapshot, heldMain)
                         } extra: {

@@ -24,12 +24,52 @@ enum LandscapeMessage {
 struct LandscapeMessageSlot: View {
     var message: LandscapeMessage
     var onMute: () -> Void
+    /// Page 1: fills the fixed height its narrow column gives it, two lines at most.
+    var compact = false
 
     @Environment(\.hudPalette) private var palette
 
     var body: some View {
-        content
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        Group {
+            if compact { compactContent } else { content }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ViewBuilder
+    private var compactContent: some View {
+        switch message {
+        case .alert(let alert, let info):
+            AlertBanner(alert: alert, info: info, onAcknowledge: onMute, compact: true)
+        case .connection(let desc):
+            compactStrip(Text(desc.text).foregroundStyle(desc.tint(palette)))
+        case .turnRound:
+            Button {
+                OrientationController.shared.turnRound()
+            } label: {
+                compactStrip(VStack(alignment: .leading, spacing: 0) {
+                    Text("Upside down?").foregroundStyle(palette.textPrimary)
+                    Text("Turn round").foregroundStyle(palette.accent)
+                })
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Turn round")
+            .accessibilityHint("Use if the screen is upside down")
+        case .refused:
+            compactStrip(Text("Could not turn the screen").foregroundStyle(palette.textPrimary))
+        }
+    }
+
+    private func compactStrip<V: View>(_ text: V) -> some View {
+        text
+            .font(.system(size: 14, weight: .semibold).monospacedDigit())
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(palette.surfaceHi, in: .rect(cornerRadius: HUDTheme.innerRadius, style: .continuous))
     }
 
     @ViewBuilder

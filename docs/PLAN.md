@@ -892,7 +892,7 @@ public struct LandscapeFit: Equatable, Sendable {
         public let tileCount: Int
         public let tileHeight: Double                                // 0 without tiles
         public let tileArea: Double                                  // visible height below the gauge, no message
-        public func scrolls(messageHeight: Double = 0) -> Bool       // message > 0 also costs its 6 pt gap
+        public func scrolls() -> Bool       // false = plain stack, no scroll view; a message never counts
     }
     public struct TrailingCorner: Equatable, Sendable { public let stopHasText, showsCustomise: Bool }
 
@@ -929,7 +929,7 @@ Formulas: DESIGN 16.2 and 16.8. Rules the table leaves open:
 - `landscape = width > height`, measured with `.ignoresSafeArea(.keyboard)` so a keyboard cannot flip it. `wideLandscape` and the old `landscapeBody` go. `LandscapeFit` is built once in `DashboardView` from the measured `safeAreaInsets.leading`, `.trailing` and `.bottom`, never the larger side for both.
 - **State stays in `DashboardView`**, above the upright/sideways branch: `page`, `isEditingPage`, `detail`, `mutedUntil`, `speedDriver`, `heldMain`. Sheets are attached outside the branch. Rotation never calls start, stop or a poll change.
 - **Corners**: `LandscapeCorners`, one overlay outside the pager, so both pages share it. Leading: Menu, connection capsule. Trailing: page, Customise, rotate, Start/Stop, per `fit.trailingCorner(pages:)`. Each at most `fit.corner` wide, 44 high. No bar, no full-width row. The page button sets `page`. The Menu uses `openTab` and is always visible: it is the way back.
-- **Page 1**: `LandscapeMainPage` = leading column, 8, hero, 8, trailing column. The hero is centred vertically in H; the corners start at the top margin. Each column leaves 50 free for its corner, then side gauge, then its own `ScrollView` of tiles with the 16 pt fade cue. It uses every tile in the strip, not the first six. `LandscapeMessageSlot` sits in the leading column between gauge and tiles and shortens only that tile area. With no page 2 it is used directly, with no pager in the tree (11.9).
+- **Page 1**: `LandscapeMainPage` = leading column, 8, hero, 8, trailing column. The hero is centred vertically in H; the corners start at the top margin. Each column leaves 50 free for its corner, then side gauge, then its tiles: a plain stack when they fit, a `ScrollView` with a 16 pt fade cue only when `scrolls()`. It uses every tile in the strip, not the first six. `LandscapeMessageSlot` is 44 high, sits under the leading gauge and takes its height from that gauge (`leadingGauge(hasMessage:)`), never from the tiles. With no page 2 it is used directly, with no pager in the tree (11.9).
 - **Hero**: type sizes come from `fit` through an optional parameter of `RPMArcGauge` (nil = upright sizes), used by the live digits and by the static dial renderer's spec, so its cache follows the size. Collapse and `CompactHeroHeader` are off sideways. The sign and red digits stay inside `RPMArcGauge`, so they show whenever the hero does.
 - **Side gauge and tile**: new `SideGauge` styles for the compact card and tile. `.card` and `.tile` stay untouched. `ConnectionBanner` exposes its state text and symbol for the capsule and message slot. Fuel economy and range are compact tiles sideways.
 - **Pager**: same `DashboardPager` in both directions; it already re-applies the page when the width changes.
@@ -967,7 +967,7 @@ Exact values, six tiles, no message. Screen sizes are full screen; the test subt
 - **Notch side**: 844 and 693 with 34 / 47 / 21 give the same sizes as 47 / 34 / 21; only the two insets differ.
 - **Every row**: 2C + D + 16 <= W and at most 1 pt less; D <= H; G >= 94; t >= 50; 50 + G + 6 + tiles <= H when not scrolling.
 - **Counts at 844 x 390 (47 / 34)**: 0 tiles G 315, S 171; 1 tile leading gauge 169, trailing gauge 315, t 140; 2 tiles G 169, t 140; 3 tiles leading 67, trailing 140; 5 tiles leading 51, trailing 80; 7 tiles only leading scrolls; 9 tiles both scroll.
-- **Message** of 48 with six tiles at 844: leading scrolls, trailing does not, no size changes.
+- **Message** with six tiles at 844: leading gauge 142 to 92 (tile style), no column scrolls, tiles unchanged.
 - **Trailing corner**, two pages: full at 844 and 956; no Stop text at 667 and 852; also no Customise at 568 and 693. One page: full at 844, 667 and 693; no Stop text at 568.
 - **Large text** at 844: t 80, both columns scroll, page 2 has 1 column.
 - Zero size gives all sizes >= 0 and does not crash.

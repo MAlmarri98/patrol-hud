@@ -234,4 +234,17 @@ import ELM327
         s.vehicleProtocol = .standardOBD2
         #expect(!s.usesConsultSession)
     }
+
+    /// Narrow sideways tiles: about 80 pt for the label.
+    @Test(arguments: ConsultIIMetrics.extras + ConsultIIMetrics.derived)
+    func compactLabelIsShort(_ x: ConsultIIExtraMetric) {
+        #expect(x.compactLabel != x.name)
+        #expect(x.compactLabel.count <= 10)
+        #expect(x.name.contains("(unconfirmed)") == x.compactLabel.hasSuffix("?"))
+    }
+
+    @Test func compactLabelsAreUnique() {
+        let all = (ConsultIIMetrics.extras + ConsultIIMetrics.derived).map(\.compactLabel)
+        #expect(Set(all).count == all.count)
+    }
 }
