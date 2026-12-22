@@ -1,5 +1,6 @@
 // RawConsoleView.swift (WP5). Read-only raw ELM327 console; policy rejections are shown inline.
 import SwiftUI
+import UIKit
 import PIDDecoding
 import ELM327
 import VehicleState
@@ -23,10 +24,9 @@ struct RawConsoleView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Label("Read-only. Write services, coding and clearing are blocked here.", systemImage: "lock.fill")
-                .font(.footnote).foregroundStyle(palette.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                .background(palette.surface)
+            HUDNote("Read-only. Write services, coding and clearing are blocked here.")
+                .hudPinnedBar()
+            Divider().overlay(palette.hairline)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -39,14 +39,15 @@ struct RawConsoleView: View {
                                 .id(l.id)
                         }
                     }
-                    .padding(10)
+                    .padding(.horizontal, HUDTheme.marginPortrait)
+                    .padding(.vertical, HUDTheme.gap)
                 }
                 .onChange(of: lines.count) { _, _ in
                     if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
             }
             Divider().overlay(palette.hairline)
-            HStack {
+            HStack(spacing: HUDTheme.gap) {
                 TextField("Command, e.g. 0100", text: $input)
                     .font(HUDTheme.consoleFont)
                     .textInputAutocapitalization(.characters)
@@ -54,13 +55,15 @@ struct RawConsoleView: View {
                     .focused($focused)
                     .submitLabel(.send)
                     .onSubmit(send)
-                    .frame(minHeight: HUDTheme.minTouch)
+                    .padding(.horizontal, HUDTheme.gap)
+                    .frame(minHeight: 50)
+                    .background(palette.surfaceHi, in: .rect(cornerRadius: HUDTheme.innerRadius, style: .continuous))
                 Button("Send", action: send)
-                    .buttonStyle(.borderedProminent).tint(palette.accent)
+                    .buttonStyle(HUDPrimaryButtonStyle(fillsWidth: false))
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(busy || input.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .padding(10)
-            .background(palette.surface)
+            .hudPinnedBar()
         }
         .background(palette.bg)
         .navigationTitle("Raw console")

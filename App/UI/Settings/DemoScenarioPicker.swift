@@ -5,7 +5,6 @@ import VehicleState
 
 struct DemoScenarioPicker: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.hudPalette) private var palette
 
     static func title(_ s: Scenario) -> String {
         switch s {
@@ -21,35 +20,23 @@ struct DemoScenarioPicker: View {
     var body: some View {
         List {
             Section {
-                row("Bluetooth adapter (real car)", selected: model.settings.transport == .bluetooth) {
+                HUDSelectRow(title: "Bluetooth adapter (real car)", isSelected: model.settings.transport == .bluetooth) {
                     set(.bluetooth)
                 }
             }
+            .hudRow()
             Section {
                 ForEach(Scenario.allCases, id: \.self) { s in
-                    row(Self.title(s), selected: model.settings.transport == .demo(s)) { set(.demo(s)) }
+                    HUDSelectRow(title: Self.title(s), isSelected: model.settings.transport == .demo(s)) { set(.demo(s)) }
                 }
-            } header: { Text("Demo scenarios") } footer: {
-                Text("Demo uses a simulated adapter. Values are not from a real car and the dashboard shows a DEMO chip.")
+            } header: { HUDListHeader("Demo scenarios") } footer: {
+                HUDListFooter("Demo uses a simulated adapter. Values are not from a real car and the dashboard shows a DEMO chip.")
             }
+            .hudRow()
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle("Data source")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).foregroundStyle(palette.textPrimary)
-                Spacer()
-                if selected { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
-            }
-            .frame(minHeight: HUDTheme.minTouch)
-        }
-        .listRowBackground(palette.surface)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func set(_ t: TransportChoice) {

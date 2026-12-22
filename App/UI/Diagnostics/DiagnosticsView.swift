@@ -1,5 +1,6 @@
 // DiagnosticsView.swift (WP5). Connection, protocol, performance, supported PIDs, console and custom PIDs.
 import SwiftUI
+import UIKit
 import PIDDecoding
 import ELM327
 import VehicleState
@@ -10,39 +11,47 @@ struct DiagnosticsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showScan = false
     @State private var shown = false
+    @ScaledMetric(relativeTo: .footnote) private var chipWidth: CGFloat = 40
 
     var body: some View {
         let d = model.diagnostics
         NavigationStack {
             List {
-                Section("Connection") {
-                    row("State", stateText(model.sessionState))
+                Section {
+                    HUDValueRow(title: "State", value: stateText(model.sessionState),
+                                symbol: stateIcon(model.sessionState).symbol, tint: stateIcon(model.sessionState).color)
+                        .accessibilityElement(children: .combine)
                     row("Adapter", d.adapterName ?? model.settings.adapter?.name ?? ReadingFormatter.placeholder)
                     row("ELM version", d.elmVersion ?? ReadingFormatter.placeholder)
-                    Button { showScan = true } label: { Label("Choose adapter", systemImage: "dot.radiowaves.left.and.right") }
-                    HStack {
-                        Button("Start") { model.startSession() }
-                        Spacer()
-                        Button("Stop", role: .destructive) { model.stopSession() }
+                    Button { showScan = true } label: {
+                        HUDRowLabel("Choose adapter", systemImage: "dot.radiowaves.left.and.right")
                     }
-                    .buttonStyle(.bordered)
-                }
-                .listRowBackground(palette.surface)
+                    HUDAdaptiveStack {
+                        Button("Start") { model.startSession() }
+                            .buttonStyle(HUDPrimaryButtonStyle())
+                        Button(role: .destructive) { model.stopSession() } label: {
+                            HUDDestructiveLabel("Stop", systemImage: "stop.fill")
+                        }
+                        .buttonStyle(HUDGlassButtonStyle())
+                    }
+                } header: { HUDListHeader("Connection") }
+                .hudRow()
 
-                Section("Protocol") {
+                Section {
                     row("Active (ATDPN)", d.protocolDescription ?? ReadingFormatter.placeholder)
                     row("Remembered", model.settings.session.rememberedProtocol.map { "\($0)" } ?? ReadingFormatter.placeholder)
                     row("Voltage source", voltageSource(d.voltageSource))
-                    if let e = d.lastError { row("Last error", e, tint: palette.warn) }
-                    NavigationLink("Init and session log") { LogView() }
-                }
-                .listRowBackground(palette.surface)
+                    if let e = d.lastError { row("Last error", e, symbol: "exclamationmark.triangle.fill", tint: palette.warn) }
+                    navRow("Init and session log", "list.bullet.rectangle") { LogView() }
+                } header: { HUDListHeader("Protocol") }
+                .hudRow()
 
-                Section("Performance") {
+                Section {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(model.sessionState == .polling || model.settings.transport.isDemo
-                             ? String(format: "%.1f", d.totalRateHz) : ReadingFormatter.placeholder)
-                            .font(HUDTheme.numeral(size: 34)).foregroundStyle(palette.accent)
+                        let live = model.sessionState == .polling || model.settings.transport.isDemo
+                        Text(live ? String(format: "%.1f", d.totalRateHz) : ReadingFormatter.placeholder)
+                            .font(HUDTheme.numeral(size: HUDTheme.cardValueSize))
+                            .foregroundStyle(live ? palette.accent : palette.stale)
                         Text("readings / s").font(HUDTheme.unitFont).foregroundStyle(palette.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
@@ -51,8 +60,8 @@ struct DiagnosticsView: View {
                     }
                     row("Timeouts", "\(d.timeouts)")
                     row("NO DATA", "\(d.noData)")
-                }
-                .listRowBackground(palette.surface)
+                } header: { HUDListHeader("Performance") }
+                .hudRow()
 
                 Section {
                     if d.supported.isEmpty {
@@ -63,32 +72,31 @@ struct DiagnosticsView: View {
                         pidChips("21-40", range: 0x21...0x40, d)
                         pidChips("41-60", range: 0x41...0x60, d)
                     }
-                } header: { Text("Supported PIDs (mode 01)") }
-                .listRowBackground(palette.surface)
+                } header: { HUDListHeader("Supported PIDs (mode 01)") }
+                .hudRow()
 
                 SpeedLimitStatusSection()
-                    .listRowBackground(palette.surface)
+                    .hudRow()
 
-                Section("Fuel model") {
+                Section {
                     let target = model.settings.fuelTargetLitersPer100
                     let method = model.fuel.method
                     row("Method", method == .injector ? "Injector pulse" : method == .maf ? "MAF fallback" : ReadingFormatter.placeholder)
                     row("Km learned", String(format: "%.1f km", model.fuel.totals.injectorKm))
                     row("k (L per injector-ms)", model.fuel.currentK(target: target).map { String(format: "%.3e", $0) } ?? ReadingFormatter.placeholder)
                     row("Calibrated vs raw", String(format: "x%.3f", model.fuel.calibrationVsRaw(target: target)))
-                }
-                .listRowBackground(palette.surface)
+                } header: { HUDListHeader("Fuel model") }
+                .hudRow()
 
-                Section("Tools") {
-                    NavigationLink("Raw console") { RawConsoleView() }
-                    NavigationLink("Custom PIDs") { CustomPIDListView() }
-                    NavigationLink("Nissan Consult II probe") { ConsultProbeView() }
-                    NavigationLink("Nissan Consult II live") { ConsultIILiveView() }
-                }
-                .listRowBackground(palette.surface)
+                Section {
+                    navRow("Raw console", "terminal") { RawConsoleView() }
+                    navRow("Custom PIDs", "function") { CustomPIDListView() }
+                    navRow("Nissan Consult II probe", "magnifyingglass") { ConsultProbeView() }
+                    navRow("Nissan Consult II live", "waveform.path.ecg") { ConsultIILiveView() }
+                } header: { HUDListHeader("Tools") }
+                .hudRow()
             }
-            .scrollContentBackground(.hidden)
-            .background(palette.bg)
+            .hudList()
             .navigationTitle("Diagnostics")
             .sheet(isPresented: $showScan) { NavigationStack { AdapterPickerView() } }
         }
@@ -114,14 +122,25 @@ struct DiagnosticsView: View {
             isDemo: model.settings.transport.isDemo)
     }
 
-    private func row(_ k: String, _ v: String, tint: Color? = nil) -> some View {
-        HStack {
-            Text(k).foregroundStyle(palette.textSecondary)
-            Spacer()
-            Text(v).font(HUDTheme.consoleFont).foregroundStyle(tint ?? palette.textPrimary)
-                .multilineTextAlignment(.trailing)
+    private func row(_ k: String, _ v: String, symbol: String? = nil, tint: Color? = nil) -> some View {
+        HUDValueRow(title: k, value: v, isMono: true, symbol: symbol, tint: tint)
+            .accessibilityElement(children: .combine)
+    }
+
+    private func navRow<D: View>(_ title: String, _ symbol: String,
+                                 @ViewBuilder destination: () -> D) -> some View {
+        NavigationLink(destination: destination) { HUDRowLabel(title, systemImage: symbol) }
+    }
+
+    private func stateIcon(_ s: SessionState) -> (symbol: String, color: Color) {
+        switch s {
+        case .idle: ("pause.circle", palette.textSecondary)
+        case .connecting, .initializing, .negotiating, .discovering: ("ellipsis.circle", palette.textSecondary)
+        case .polling: ("checkmark.circle.fill", palette.accent)
+        case .waitingForECU: ("clock.fill", palette.warn)
+        case .reconnecting: ("arrow.clockwise", palette.warn)
+        case .unavailable: ("exclamationmark.triangle.fill", palette.crit)
         }
-        .accessibilityElement(children: .combine)
     }
 
     private func stateText(_ s: SessionState) -> String {
@@ -151,14 +170,20 @@ struct DiagnosticsView: View {
     private func pidChips(_ title: String, range: ClosedRange<UInt8>, _ d: Diagnostics) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HUDLabel(title)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 6)], alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: chipWidth), spacing: 6)], alignment: .leading, spacing: 6) {
                 ForEach(Array(range), id: \.self) { code in
                     let on = d.supported.supports(code)
                     Text(String(format: "%02X", code))
-                        .font(HUDTheme.consoleFont)
-                        .frame(minWidth: 36, minHeight: 28)
-                        .foregroundStyle(on ? palette.accent : palette.stale)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? palette.accent : palette.hairline, lineWidth: 1))
+                        .font(HUDTheme.consoleFont.weight(on ? .bold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: chipWidth * 0.7)
+                        .foregroundStyle(on ? palette.textPrimary : palette.textSecondary)
+                        // Supported = filled with an accent edge; not supported = empty.
+                        .background(on ? palette.surfaceHi : .clear, in: .rect(cornerRadius: 6, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(on ? palette.accent : palette.hairline, lineWidth: on ? 1.5 : 1)
+                        }
                         .accessibilityLabel("PID \(String(format: "%02X", code)) \(on ? "supported" : "not supported")")
                 }
             }
@@ -182,20 +207,15 @@ struct SpeedLimitStatusSection: View {
                 let lines = SpeedLimitStatusFormatter.lines(status, now: ctx.date)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(line.0).foregroundStyle(palette.textSecondary)
-                            Spacer()
-                            Text(line.1).font(HUDTheme.consoleFont).foregroundStyle(palette.textPrimary)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        .accessibilityElement(children: .combine)
+                        HUDValueRow(title: line.0, value: line.1, isMono: true)
+                            .accessibilityElement(children: .combine)
                     }
                 }
             }
             Button {
                 UIPasteboard.general.string = SpeedLimitStatusFormatter.copyText(status)
-            } label: { Label("Copy status", systemImage: "doc.on.doc") }
-        } header: { Text("Speed limit") }
+            } label: { HUDRowLabel("Copy status", systemImage: "doc.on.doc") }
+        } header: { HUDListHeader("Speed limit") }
     }
 }
 
@@ -207,14 +227,22 @@ struct LogView: View {
         List(Array(model.log.enumerated().reversed()), id: \.offset) { _, e in
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(e.date.formatted(date: .omitted, time: .standard)) \(e.category.rawValue)")
-                    .font(.caption2).foregroundStyle(palette.textSecondary)
-                Text(e.message).font(HUDTheme.consoleFont)
-                    .foregroundStyle(e.level == .error ? palette.crit : e.level == .warning ? palette.warn : palette.textPrimary)
+                    .font(HUDTheme.axisFont).foregroundStyle(palette.textSecondary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if e.level == .error {
+                        Image(systemName: "xmark.octagon.fill").foregroundStyle(palette.crit)
+                            .accessibilityLabel("Error")
+                    } else if e.level == .warning {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(palette.warn)
+                            .accessibilityLabel("Warning")
+                    }
+                    Text(e.message).foregroundStyle(palette.textPrimary)
+                }
+                .font(HUDTheme.consoleFont)
             }
-            .listRowBackground(palette.surface)
+            .hudRow()
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle("Session log")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if model.log.isEmpty { Text("No log entries yet").foregroundStyle(palette.textSecondary) } }

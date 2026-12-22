@@ -67,6 +67,8 @@ struct SweepFrame: Equatable {
     /// nil: not sweeping (Reduce Motion cross-fade, or finished).
     var fraction: Double?
     var tickOpacity: Double
+    /// True during the up phase (the hero ridge lights left to right with it).
+    var isRising: Bool = false
 }
 
 /// Startup sweep (DESIGN 4): 0 to max over 0.9 s ease-out, hold 0.1 s, return over 0.7 s. Plays once per launch.
@@ -86,10 +88,10 @@ struct SweepClock: Equatable {
         }
         let t = elapsed - delay
         let ticks = min(max(elapsed / 0.3, 0), 1)
-        if t < 0 { return SweepFrame(fraction: 0, tickOpacity: ticks) }
+        if t < 0 { return SweepFrame(fraction: 0, tickOpacity: ticks, isRising: true) }
         if t < 0.9 {
             let u = t / 0.9
-            return SweepFrame(fraction: 1 - pow(1 - u, 3), tickOpacity: ticks)
+            return SweepFrame(fraction: 1 - pow(1 - u, 3), tickOpacity: ticks, isRising: true)
         }
         if t < 1.0 { return SweepFrame(fraction: 1, tickOpacity: 1) }
         if t < 1.7 {

@@ -15,49 +15,111 @@ struct FuelEconomyCard: View {
         let display = model.fuel.display()
         let points = model.fuel.history
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("FUEL ECONOMY").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text("approx.")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(palette.accent.opacity(0.2)))
-                Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HUDLabel("Fuel economy")
+                HUDTag("approx.", kind: .reference)
+                Spacer(minLength: 0)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(valueText(display)).font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
-                Text(unitText(display)).font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("Trip avg " + (model.fuel.tripAverage.map { String(format: "%.1f L/100", $0) } ?? "--"))
-                    if let target { Text(String(format: "Target %.1f L/100", target)).foregroundStyle(.secondary) }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .lastTextBaseline, spacing: 16) {
+                    value(display)
+                    Spacer(minLength: 0)
+                    tripAverage
                 }
-                .font(.caption).monospacedDigit()
+                VStack(alignment: .leading, spacing: 8) {
+                    value(display)
+                    tripAverage
+                }
             }
             if points.count >= 2 {
-                Chart {
-                    ForEach(points) { p in
-                        LineMark(x: .value("Time", p.date), y: .value("L/100 km", min(p.litersPer100, 40)))
-                            .interpolationMethod(.monotone)
-                            .foregroundStyle(palette.accent)
-                    }
-                    if let target {
-                        RuleMark(y: .value("Target", target))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .chartYScale(domain: 0...40)
-                .chartYAxisLabel("L/100 km")
-                .frame(height: 120)
+                chart(points, target: target)
             } else {
-                Text("Drive to build the graph")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 60)
+                VStack(spacing: 4) {
+                    Text("Drive to build the graph")
+                    if let target { Text(targetText(target)) }
+                }
+                .font(.footnote)
+                .foregroundStyle(palette.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 60)
             }
         }
         .hudCard()
         .accessibilityElement(children: .combine)
+    }
+
+    private func value(_ display: FuelEconomy.Display?) -> some View {
+        HUDValueText(valueText(display), unit: unitText(display), size: HUDTheme.cardValueSize, isStale: display == nil)
+    }
+
+    private var tripAverage: some View {
+        HUDStat(label: "Trip avg", value: model.fuel.tripAverage.map { String(format: "%.1f", $0) } ?? "--",
+                unit: "L/100 km", isReference: true)
+    }
+
+    private func targetText(_ target: Double) -> String { String(format: "Target %.1f L/100 km", target) }
+
+    private func chart(_ points: [FuelTracker.Point], target: Double?) -> some View {
+        Chart {
+            if !palette.isHighContrast { area(points) }
+            line(points)
+            if let target { targetRule(target) }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: 0...40)
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                AxisValueLabel(format: .dateTime.hour().minute())
+                    .font(HUDTheme.axisFont)
+                    .foregroundStyle(palette.textSecondary)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(values: [0.0, 10.0, 20.0, 30.0, 40.0]) { _ in
+                AxisGridLine().foregroundStyle(palette.hairline)
+                AxisValueLabel()
+                    .font(HUDTheme.axisFont)
+                    .foregroundStyle(palette.textSecondary)
+            }
+        }
+        .chartYAxisLabel {
+            Text("L/100 km").font(HUDTheme.axisFont).foregroundStyle(palette.textSecondary)
+        }
+        .frame(height: 120)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ChartContentBuilder
+    private func area(_ points: [FuelTracker.Point]) -> some ChartContent {
+        ForEach(points) { p in
+            AreaMark(x: .value("Time", p.date), y: .value("L/100 km", min(p.litersPer100, 40)))
+                .interpolationMethod(.monotone)
+                .foregroundStyle(LinearGradient(colors: [palette.accent.opacity(0.16), palette.accent.opacity(0)],
+                                                startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    @ChartContentBuilder
+    private func line(_ points: [FuelTracker.Point]) -> some ChartContent {
+        ForEach(points) { p in
+            LineMark(x: .value("Time", p.date), y: .value("L/100 km", min(p.litersPer100, 40)))
+                .interpolationMethod(.monotone)
+                .lineStyle(StrokeStyle(lineWidth: palette.isHighContrast ? 3 : 2, lineCap: .round, lineJoin: .round))
+                .foregroundStyle(palette.accent)
+        }
+    }
+
+    @ChartContentBuilder
+    private func targetRule(_ target: Double) -> some ChartContent {
+        RuleMark(y: .value("Target", target))
+            .lineStyle(StrokeStyle(lineWidth: palette.isHighContrast ? 2 : 1, dash: [4, 4]))
+            .foregroundStyle(palette.reference)
+            // Below the rule when it is near the top, so the label stays inside the plot.
+            .annotation(position: target > 32 ? .bottom : .top, alignment: .leading, spacing: 2) {
+                Text(targetText(target))
+                    .font(HUDTheme.axisFont)
+                    .foregroundStyle(palette.reference)
+            }
     }
 
     private func valueText(_ d: FuelEconomy.Display?) -> String {

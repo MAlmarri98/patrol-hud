@@ -11,9 +11,7 @@ struct ConsultProbeView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Read-only probe. Sends only start/diagnostic-session, identification and read requests. Stops the normal OBD session first.",
-                      systemImage: "lock.fill")
-                    .font(.footnote).foregroundStyle(palette.textSecondary)
+                HUDNote("Read-only probe. Sends only start/diagnostic-session, identification and read requests. Stops the normal OBD session first.")
                 if runner.isRunning {
                     Text(runner.progress).font(HUDTheme.consoleFont).foregroundStyle(palette.accent)
                     Text(String(format: "Elapsed %.0f s", runner.elapsed)).font(.footnote)
@@ -23,18 +21,19 @@ struct ConsultProbeView: View {
                     Text(String(format: "Total time %.1f s", runner.elapsed)).font(.footnote)
                         .foregroundStyle(palette.textSecondary)
                 }
-                HStack {
+                HUDAdaptiveStack {
                     Button("Run probe") { runner.start(model: model) }
-                        .buttonStyle(.borderedProminent).tint(palette.accent)
+                        .buttonStyle(HUDPrimaryButtonStyle())
                         .disabled(runner.isRunning)
-                    Button("Cancel", role: .destructive) { runner.cancel() }
-                        .buttonStyle(.bordered)
+                    Button(role: .destructive) { runner.cancel() } label: {
+                        HUDDestructiveLabel("Cancel", systemImage: "stop.fill")
+                    }
+                        .buttonStyle(HUDGlassButtonStyle())
                         .disabled(!runner.isRunning)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(palette.surface)
+            .hudPinnedBar()
+            Divider().overlay(palette.hairline)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -48,7 +47,8 @@ struct ConsultProbeView: View {
                                 .id(index)
                         }
                     }
-                    .padding(10)
+                    .padding(.horizontal, HUDTheme.marginPortrait)
+                    .padding(.vertical, HUDTheme.gap)
                 }
                 .onChange(of: runner.entries.count) { _, count in
                     if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) }
@@ -56,18 +56,17 @@ struct ConsultProbeView: View {
             }
 
             Divider().overlay(palette.hairline)
-            HStack {
+            HUDAdaptiveStack {
                 ShareLink(item: runner.report) { Label("Share log", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(.borderedProminent).tint(palette.accent)
+                    .buttonStyle(HUDPrimaryButtonStyle())
                     .disabled(runner.entries.isEmpty || runner.isRunning)
                 Button {
                     UIPasteboard.general.string = runner.report
                 } label: { Label("Copy", systemImage: "doc.on.doc") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(HUDSecondaryButtonStyle())
                     .disabled(runner.entries.isEmpty || runner.isRunning)
             }
-            .padding(10)
-            .background(palette.surface)
+            .hudPinnedBar()
         }
         .background(palette.bg)
         .navigationTitle("Consult II probe")

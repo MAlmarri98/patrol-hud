@@ -1,5 +1,5 @@
-// CompactHeroHeader.swift. Pinned speed + RPM readout that fades in as the hero RPM gauge scrolls away.
-// Driven by `progress` (0 = hero fully visible, 1 = hero collapsed). Digits use fixedSize so they never clip.
+// CompactHeroHeader.swift. Pinned speed + RPM readout that fades in once the hero dial has scrolled away.
+// Binary visibility at a fixed position; opaque surface, no blur or shadow (DESIGN.md sec. 10).
 import SwiftUI
 import PIDDecoding
 import VehicleState
@@ -14,6 +14,7 @@ struct CompactHeroHeader: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var barDriver = GaugeDriver(timeConstant: 0.15)
 
     var body: some View {
         let snap = model.snapshot
@@ -22,87 +23,92 @@ struct CompactHeroHeader: View {
         let level = snap.level(for: .standard(.rpm)).hudSeverity
         let speedText = ReadingFormatter.string(speed, decimals: 0)
         let rpmText = ReadingFormatter.string(rpm, decimals: 0)
-        let maxRPM = model.settings.engine.gaugeMaxRPM
-        let rpmFraction: Double = rpm.status == .fresh ? min(max((rpm.value ?? 0) / maxRPM, 0), 1) : 0
-        // Not scroll-linked: either fully shown or fully hidden, so it never rests mid-fade.
-        let reveal: Double = shown ? 1 : 0
-        let tint = level.color(palette)
-        let scale: CGFloat = reduceMotion ? 1 : CGFloat(0.94 + 0.06 * reveal)
-        let lift: CGFloat = 0
-        let blur: CGFloat = reduceMotion ? 0 : CGFloat(4 * (1 - reveal))
+        let maxRPM = max(model.settings.engine.gaugeMaxRPM, 1000)
+        let redline = TaperedArc.clamp(model.settings.engine.redlineRPM / maxRPM)
+        let target: Double? = rpm.status == .fresh ? rpm.value.map { TaperedArc.clamp($0 / maxRPM) } : nil
 
-        VStack(spacing: 6) {
-            TimelineView(.animation(paused: !shown)) { tl in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(speedDriver.text(speed, snapshot: snap, gps: model.speedLimit.gpsFix, now: tl.date))
-                        .font(HUDTheme.numeral(size: 34))
-                        .foregroundStyle(speedDriver.color(speed, isOver: model.speedLimit.isOver, now: tl.date, palette: palette))
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("km/h")
-                        .font(HUDTheme.labelFont)
-                        .foregroundStyle(palette.textSecondary)
-                        .fixedSize()
+        TimelineView(.animation(paused: !shown)) { tl in
+            let digitColor = speedDriver.color(speed, isOver: model.speedLimit.isOver, now: tl.date, palette: palette)
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(speedDriver.text(speed, snapshot: snap, gps: model.speedLimit.gpsFix, now: tl.date))
+                            .font(HUDTheme.numeral(size: 36))
+                            .foregroundStyle(digitColor)
+                        Text("km/h")
+                            .font(HUDTheme.labelFont)
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
+                    // Always laid out, so going over the limit moves nothing.
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.crit)
+                        .opacity(digitColor == palette.crit ? 1 : 0)
                     if let limit = model.speedLimit.limitKmh {
                         SpeedLimitSignView(limitKmh: Int(limit.rounded()), size: 30, approximate: model.speedLimit.limitIsApproximate)
                             .fixedSize()
                     }
-                    Spacer(minLength: 8)
-                    Text(rpmText)
-                        .font(HUDTheme.numeral(size: 26))
-                        .foregroundStyle(rpm.status == .fresh ? tint : palette.stale)
-                        .shadow(color: palette.glow ? tint.opacity(0.55) : .clear, radius: 6)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("RPM")
-                        .font(HUDTheme.labelFont)
-                        .foregroundStyle(palette.textSecondary)
-                        .fixedSize()
+                    Spacer(minLength: 4)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(rpmText)
+                            .font(HUDTheme.numeral(size: 20))
+                            .foregroundStyle(rpm.status == .fresh
+                                             ? (level == .normal ? palette.textPrimary : level.color(palette))
+                                             : palette.stale)
+                        Text("rpm")
+                            .font(HUDTheme.labelFont)
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
+                .frame(minHeight: 44)
+                rpmBar(fraction: barDriver.fraction(target: target, now: tl.date, reduceMotion: reduceMotion, sweep: nil),
+                       redline: redline, tint: level.color(palette))
             }
-            rpmBar(fraction: rpmFraction, tint: tint)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(palette.surface.opacity(0.92), in: .rect(cornerRadius: HUDTheme.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: HUDTheme.cardRadius, style: .continuous)
-                .strokeBorder(palette.accent.opacity(0.18 + 0.22 * reveal), lineWidth: 1)
-        }
-        .shadow(color: palette.glow ? palette.accent.opacity(0.18 * reveal) : .clear, radius: 10)
-        .background(alignment: .top) {
-            // Opaque backdrop so gauge content scrolling underneath never shows through the header.
-            palette.bg
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.bottom, 8)
+        .background {
+            // Opaque and wider than the content, so gauges scrolling underneath never show through.
+            palette.surface
+                .overlay(alignment: .bottom) { palette.hairline.frame(height: 1) }
                 .padding(.top, -12)
-                .padding(.horizontal, -20)
-                .padding(.bottom, -6)
+                .padding(.horizontal, -24)
         }
-        .opacity(reveal)
-        .scaleEffect(scale, anchor: .top)
-        .offset(y: lift)
-        .blur(radius: blur)
+        .opacity(shown ? 1 : 0)
         .contentShape(Rectangle())
         .onTapGesture { onSelect(.standard(.rpm)) }
-        .accessibilityHidden(reveal < 0.5)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Engine speed and vehicle speed")
         .accessibilityValue("\(rpmText) RPM, \(speedText) kilometres per hour")
         .accessibilityAddTraits(.isButton)
-        .allowsHitTesting(reveal > 0.9)
+        .accessibilityHidden(!shown)
+        .allowsHitTesting(shown)
     }
 
-    private func rpmBar(fraction: Double, tint: Color) -> some View {
-        GeometryReader { geo in
-            let width = geo.size.width * CGFloat(fraction)
-            ZStack(alignment: .leading) {
-                Capsule().fill(palette.segOff)
-                Capsule()
-                    .fill(tint)
-                    .frame(width: width)
-                    .shadow(color: palette.glow ? tint.opacity(0.6) : .clear, radius: 4)
+    /// Linear echo of the hero arc: 2 to 6 pt taper, redline zone at the end. nil fraction = unlit track only.
+    private func rpmBar(fraction: Double?, redline: Double, tint: Color) -> some View {
+        let palette = palette
+        return Canvas { ctx, size in
+            func wedge(_ from: Double, _ to: Double) -> Path {
+                func top(_ f: Double) -> CGFloat { size.height - (2 + (size.height - 2) * CGFloat(f)) }
+                let x0 = size.width * CGFloat(from), x1 = size.width * CGFloat(to)
+                var p = Path()
+                p.addLines([CGPoint(x: x0, y: size.height), CGPoint(x: x0, y: top(from)),
+                            CGPoint(x: x1, y: top(to)), CGPoint(x: x1, y: size.height)])
+                p.closeSubpath()
+                return p
             }
+            ctx.fill(wedge(0, redline), with: .color(palette.segOff))
+            if redline < 1 { ctx.fill(wedge(redline, 1), with: .color(palette.redlineOff)) }
+            guard let fraction else { return }
+            let f = TaperedArc.clamp(fraction)
+            ctx.fill(wedge(0, min(f, redline)), with: .color(tint))
+            if f > redline { ctx.fill(wedge(redline, f), with: .color(palette.crit)) }
         }
-        .frame(height: 3)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: fraction)
+        .frame(height: 6)
     }
 }

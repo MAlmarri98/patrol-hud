@@ -7,14 +7,18 @@ import ELM327
 struct ConsultIILiveView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var runner = ConsultIILiveRunner()
+    private var columns = ConsultIIColumns()
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(palette.hairline)
-            columnTitles
-            Divider().overlay(palette.hairline)
+            if !ConsultIIColumns.stacks(typeSize) {
+                columnTitles
+                Divider().overlay(palette.hairline)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(ConsultIILiveSection.allCases, id: \.self) { section in
@@ -22,10 +26,8 @@ struct ConsultIILiveView: View {
                             ConsultIICandidates.candidate(for: $0.id).section == section
                         }
                         if !sectionRows.isEmpty {
-                            Text(section.title)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .padding(.top, 6)
+                            HUDSectionHeader(section.title)
+                                .padding(.top, HUDTheme.gap)
                             ForEach(sectionRows) { row in
                                 ConsultIIRowView(row: row)
                                     .onAppear { runner.rowAppeared(row.id) }
@@ -34,7 +36,8 @@ struct ConsultIILiveView: View {
                         }
                     }
                 }
-                .padding(10)
+                .padding(.horizontal, HUDTheme.gap)
+                .padding(.bottom, HUDTheme.gap)
             }
             Divider().overlay(palette.hairline)
             footer
@@ -47,75 +50,93 @@ struct ConsultIILiveView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Each value shows its level: confirmed, verify on drive or unconfirmed",
-                  systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(palette.accent)
-            Label("Read-only. Stops the main session first. Any value here with a number can go on the dashboard (Gauges).",
-                  systemImage: "lock.fill")
-                .font(.footnote).foregroundStyle(palette.textSecondary)
+            HUDNote("Each value shows its level: confirmed, verify on drive or unconfirmed",
+                    systemImage: "exclamationmark.triangle.fill", tint: palette.warn)
+            HUDNote("Read-only. Stops the main session first. Any value here with a number can go on the dashboard (Gauges).")
             Text(runner.stateText)
                 .font(HUDTheme.consoleFont)
                 .foregroundStyle(palette.textPrimary)
-            HStack {
+            HUDAdaptiveStack {
                 Button("Start") { runner.start(model: model) }
-                    .buttonStyle(.borderedProminent).tint(palette.accent)
+                    .buttonStyle(HUDPrimaryButtonStyle())
                     .disabled(runner.isRunning)
-                Button("Stop", role: .destructive) { runner.stop() }
-                    .buttonStyle(.bordered)
+                Button(role: .destructive) { runner.stop() } label: {
+                    HUDDestructiveLabel("Stop", systemImage: "stop.fill")
+                }
+                    .buttonStyle(HUDGlassButtonStyle())
                     .disabled(!runner.isRunning)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(palette.surface)
+        .hudPinnedBar()
     }
 
     private var columnTitles: some View {
         HStack(spacing: 8) {
-            Text("ID").frame(width: 52, alignment: .leading)
-            Text("RAW").frame(width: 64, alignment: .leading)
-            Text("DEC").frame(width: 52, alignment: .leading)
-            Text("CANDIDATE").frame(maxWidth: .infinity, alignment: .leading)
+            Text("ID").frame(width: columns.id, alignment: .leading)
+            Text("Raw").frame(width: columns.raw, alignment: .leading)
+            Text("Dec").frame(width: columns.dec, alignment: .leading)
+            Text("Candidate").frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(HUDTheme.consoleFont)
         .foregroundStyle(palette.textSecondary)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, HUDTheme.gap + ConsultIIColumns.rowInset)
         .padding(.vertical, 4)
     }
 
     private var footer: some View {
-        HStack {
+        HUDAdaptiveStack {
             ShareLink(item: runner.table) { Label("Share", systemImage: "square.and.arrow.up") }
-                .buttonStyle(.borderedProminent).tint(palette.accent)
+                .buttonStyle(HUDPrimaryButtonStyle())
                 .disabled(runner.table.isEmpty)
             Button {
                 UIPasteboard.general.string = runner.table
             } label: { Label("Copy", systemImage: "doc.on.doc") }
-                .buttonStyle(.bordered)
+                .buttonStyle(HUDSecondaryButtonStyle())
                 .disabled(runner.table.isEmpty)
         }
-        .padding(10)
-        .background(palette.surface)
+        .hudPinnedBar()
     }
+}
+
+/// Table columns shared by the titles and the rows; they grow with the text size.
+private struct ConsultIIColumns: DynamicProperty {
+    @ScaledMetric(relativeTo: .footnote) var id: CGFloat = 52
+    @ScaledMetric(relativeTo: .footnote) var raw: CGFloat = 64
+    @ScaledMetric(relativeTo: .footnote) var dec: CGFloat = 52
+
+    static let rowInset: CGFloat = 8
+
+    /// Large text: no room for four columns, so each row stacks instead.
+    static func stacks(_ size: DynamicTypeSize) -> Bool { size > .xLarge }
 }
 
 private struct ConsultIIRowView: View {
     let row: ConsultIIRow
     @Environment(\.hudPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var columns = ConsultIIColumns()
+
+    init(row: ConsultIIRow) { self.row = row }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.idHex).frame(width: 52, alignment: .leading)
-                    .foregroundStyle(palette.accent)
-                Text(row.rawHex.isEmpty ? "--" : row.rawHex).frame(width: 64, alignment: .leading)
-                Text(decimalText).frame(width: 52, alignment: .leading)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(row.label)
-                    Text(candidateText)
+            if ConsultIIColumns.stacks(typeSize) {
+                Text(row.idHex).fontWeight(.semibold)
+                Text("Raw " + rawText + "  Dec " + decimalText)
+                Text(row.label)
+                Text(candidateText)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.idHex).fontWeight(.semibold)
+                        .frame(width: columns.id, alignment: .leading)
+                    Text(rawText).frame(width: columns.raw, alignment: .leading)
+                    Text(decimalText).frame(width: columns.dec, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(row.label)
+                        Text(candidateText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text(detailText)
                 .foregroundStyle(palette.textSecondary)
@@ -123,7 +144,12 @@ private struct ConsultIIRowView: View {
         .font(HUDTheme.consoleFont)
         .foregroundStyle(palette.textPrimary)
         .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ConsultIIColumns.rowInset)
+        .background(palette.surface, in: .rect(cornerRadius: HUDTheme.innerRadius, style: .continuous))
     }
+
+    private var rawText: String { row.rawHex.isEmpty ? "--" : row.rawHex }
 
     private var decimalText: String {
         guard let d = row.rawDecimal else { return "--" }

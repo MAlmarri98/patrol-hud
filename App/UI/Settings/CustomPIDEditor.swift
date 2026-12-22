@@ -21,21 +21,21 @@ struct CustomPIDListView: View {
                                 .font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
                         }
                     }
-                    .listRowBackground(palette.surface)
                 }
                 .onDelete { offsets in
                     var s = model.settings
                     s.session.customPIDs.remove(atOffsets: offsets)
                     model.settings = s
                 }
-                Button { isNew = true; editing = CustomPIDEditor.blank() } label: { Label("Add custom PID", systemImage: "plus.circle") }
-                    .listRowBackground(palette.surface)
+                Button { isNew = true; editing = CustomPIDEditor.blank() } label: {
+                    Label("Add custom PID", systemImage: "plus.circle").foregroundStyle(palette.accent)
+                }
             } footer: {
-                Text("Nissan-specific values are not standard PIDs. Enter only values from a source you trust.")
+                HUDListFooter("Nissan-specific values are not standard PIDs. Enter only values from a source you trust.")
             }
+            .hudRow()
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle("Custom PIDs")
         .sheet(item: $editing) { pid in
             NavigationStack {
@@ -125,7 +125,7 @@ struct CustomPIDEditor: View {
 
     var body: some View {
         Form {
-            Section("Definition") {
+            Section {
                 TextField("Name", text: $name)
                 TextField("Unit", text: $unit).autocorrectionDisabled()
                 TextField("Header (optional, e.g. 7E1)", text: $header)
@@ -134,40 +134,54 @@ struct CustomPIDEditor: View {
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .font(HUDTheme.consoleFont)
                 Stepper("Data offset: \(dataOffset)", value: $dataOffset, in: 0...32)
-            }
+            } header: { HUDListHeader("Definition") }
+            .hudRow()
             Section {
                 TextField("Formula, e.g. (256*A+B)/10", text: $formula)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .font(HUDTheme.consoleFont)
-                HStack {
-                    TextField("Min", text: $minText).keyboardType(.numbersAndPunctuation)
-                    TextField("Max", text: $maxText).keyboardType(.numbersAndPunctuation)
+                HUDFieldRow("Min") {
+                    TextField("Min", text: $minText).keyboardType(.numbersAndPunctuation).monospacedDigit()
+                }
+                HUDFieldRow("Max") {
+                    TextField("Max", text: $maxText).keyboardType(.numbersAndPunctuation).monospacedDigit()
                 }
                 Toggle("Poll slowly (every few seconds)", isOn: $slow)
                 Toggle("Enabled", isOn: $enabled)
-            } header: { Text("Decoding") } footer: {
-                Text("A to H are the data bytes after the offset. Supports + - * / and brackets.")
+            } header: { HUDListHeader("Decoding") } footer: {
+                HUDListFooter("A to H are the data bytes after the offset. Supports + - * / and brackets.")
             }
-            Section("Test") {
+            .hudRow()
+            Section {
                 Button("Send request and decode") { Task { await test() } }
+                    .foregroundStyle(problem == nil ? palette.accent : palette.textSecondary)
                     .disabled(problem != nil)
                 if let testResult { Text(testResult).font(HUDTheme.consoleFont).foregroundStyle(palette.textPrimary) }
-            }
+            } header: { HUDListHeader("Test") }
+            .hudRow()
             if let p = problem {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(palette.warn) }
+                    .hudRow()
             }
             Section {
             } footer: {
-                Text("Nissan-specific values are not standard PIDs. Enter only values from a source you trust. Requests that can write to the car are blocked.")
+                HUDListFooter("Nissan-specific values are not standard PIDs. Enter only values from a source you trust. Requests that can write to the car are blocked.")
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle(original.name.isEmpty ? "New custom PID" : "Edit custom PID")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(problem != nil) }
+            ToolbarItem(placement: .confirmationAction) {
+                // Dark text on the accent fill; the system default would be white.
+                Button(action: save) {
+                    Text("Save").foregroundStyle(problem == nil ? palette.onAccent : palette.textSecondary)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(palette.accent)
+                .disabled(problem != nil)
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import VehicleState
 struct TripListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var refs: [TripSummaryRef] = []
     @State private var loadError: String?
 
@@ -13,18 +14,20 @@ struct TripListView: View {
         NavigationStack {
             Group {
                 if refs.isEmpty {
-                    ContentUnavailableView {
-                        Label("No trips yet", systemImage: "road.lanes")
-                    } description: {
-                        Text(loadError ?? "No trips yet. Start driving or run Demo.")
-                    }
+                    emptyState
                 } else {
                     List {
-                        Section { totals }
+                        Section {
+                            totals
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
                         Section {
                             ForEach(refs, id: \.id) { ref in
                                 NavigationLink(value: ref.id) { row(ref) }
                                     .listRowBackground(palette.surface)
+                                    .listRowSeparatorTint(palette.hairline)
                             }
                             .onDelete(perform: delete)
                         }
@@ -50,53 +53,80 @@ struct TripListView: View {
         }
     }
 
+    private var emptyState: some View {
+        VStack(spacing: 20) {
+            HUDRidge()
+                .aspectRatio(3, contentMode: .fit)
+                .frame(maxWidth: 240)
+                .accessibilityHidden(true)
+            Text(loadError ?? "No trips yet. Start driving or run Demo.")
+                .font(.body)
+                .foregroundStyle(palette.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(HUDTheme.sectionGap)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var totals: some View {
         let km = refs.compactMap(\.summary.distanceKm).reduce(0, +)
         let secs = refs.map { Self.seconds($0.summary.duration) }.reduce(0, +)
-        return HStack {
-            stat("TRIPS", "\(refs.count)")
-            Spacer()
-            stat("DISTANCE", String(format: "%.1f km", km))
-            Spacer()
-            stat("TIME", Self.format(duration: secs))
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            HUDStat(label: "Trips", value: "\(refs.count)")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HUDStat(label: "Distance", value: String(format: "%.1f", km), unit: "km")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HUDStat(label: "Time", value: Self.format(duration: secs))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .hudCard()
         .accessibilityElement(children: .combine)
-    }
-
-    private func stat(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HUDLabel(title)
-            Text(value).font(HUDTheme.numeral(size: 22)).foregroundStyle(palette.textPrimary)
-        }
     }
 
     private func row(_ ref: TripSummaryRef) -> some View {
         let s = ref.summary
-        let avg: String = {
-            let secs = Self.seconds(s.duration)
-            guard let d = s.distanceKm, secs > 0 else { return ReadingFormatter.placeholder }
-            return String(format: "%.0f km/h", d / (secs / 3600))
-        }()
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(ref.start.formatted(date: .abbreviated, time: .shortened))
-                .font(.headline).foregroundStyle(palette.textPrimary)
-            HStack(spacing: 16) {
-                Text(Self.format(duration: Self.seconds(s.duration)))
-                Text(s.distanceKm.map { String(format: "%.1f km", $0) } ?? ReadingFormatter.placeholder)
-                Text("Max \(s.maxCoolant.map { String(format: "%.0f", $0) } ?? ReadingFormatter.placeholder) \u{00B0}C")
-                Text("Avg \(avg)")
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ref.start.formatted(date: .abbreviated, time: .shortened))
+                    .font(.headline)
+                    .foregroundStyle(palette.textPrimary)
+                Text("\(Self.format(duration: Self.seconds(s.duration))) \u{00B7} \(Self.text(s.distanceKm, unit: "km"))")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textSecondary)
             }
-            .font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
-            .lineLimit(1).minimumScaleFactor(0.7)
-            HStack(spacing: 16) {
-                Text("Fuel used \(s.fuelLiters.map { String(format: "%.1f L", $0) } ?? ReadingFormatter.placeholder)")
-                Text("Avg \(s.avgLitersPer100.map { String(format: "%.1f L/100 km", $0) } ?? ReadingFormatter.placeholder) approx.")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: isLarge ? .leading : .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    HUDTag("approx.", kind: .reference)
+                    Text("Fuel \(Self.text(s.fuelLiters, unit: "L"))")
+                        .foregroundStyle(palette.textPrimary)
+                        .accessibilityLabel("Fuel used \(Self.spoken(s.fuelLiters, unit: "liters"))")
+                }
+                Text("Avg \(Self.text(s.avgLitersPer100, unit: "L/100 km"))")
+                    .foregroundStyle(palette.textSecondary)
+                    .accessibilityLabel("Average \(Self.spoken(s.avgLitersPer100, unit: "liters per 100 kilometers"))")
             }
-            .font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
-            .lineLimit(1).minimumScaleFactor(0.7)
+            .font(.subheadline)
+            .monospacedDigit()
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+
+    private static func text(_ value: Double?, unit: String) -> String {
+        value.map { String(format: "%.1f", $0) + " " + unit } ?? ReadingFormatter.placeholder
+    }
+
+    private static func spoken(_ value: Double?, unit: String) -> String {
+        value.map { String(format: "%.1f", $0) + " " + unit } ?? "no data"
     }
 
     private func delete(at offsets: IndexSet) {

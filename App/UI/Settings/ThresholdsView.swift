@@ -7,16 +7,18 @@ struct ThresholdsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
     @State private var confirmReset = false
+    /// Keeps the units in one column and grows with the text size.
+    @ScaledMetric(relativeTo: .body) private var unitWidth: CGFloat = 32
 
     var body: some View {
         Form {
             Section {
-                Label("Generic defaults, not Nissan specs. Check your workshop manual and set values for your vehicle.",
-                      systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(palette.textSecondary)
+                HUDNote("Generic defaults, not Nissan specs. Check your workshop manual and set values for your vehicle.",
+                        systemImage: "info.circle")
             }
+            .hudRow()
             ForEach(model.settings.alerts.rules) { rule in
-                ruleSection(rule)
+                ruleSection(rule).hudRow()
             }
             Section {
                 Stepper("Consecutive samples: \(model.settings.alerts.consecutiveSamples)",
@@ -24,14 +26,17 @@ struct ThresholdsView: View {
                                        set: { var s = model.settings; s.alerts.consecutiveSamples = $0; model.settings = s }),
                         in: 2...10)
             } footer: {
-                Text("An alert is raised only after this many readings in a row beyond the limit.")
+                HUDListFooter("An alert is raised only after this many readings in a row beyond the limit.")
             }
+            .hudRow()
             Section {
-                Button("Reset to generic defaults", role: .destructive) { confirmReset = true }
+                Button(role: .destructive) { confirmReset = true } label: {
+                    HUDDestructiveLabel("Reset to generic defaults", systemImage: "arrow.counterclockwise")
+                }
             }
+            .hudRow()
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle("Thresholds")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Reset thresholds to generic defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -52,32 +57,34 @@ struct ThresholdsView: View {
             limitRow("Critical below", rule, \.critBelow, info.unit)
             Toggle("Only with engine running", isOn: update(rule, \.requiresEngineRunning))
         } header: {
-            Text(info.name)
+            HUDListHeader(info.name)
         } footer: {
-            if rule.isGenericDefault { Text("Generic default, not a Nissan specification. Leave a field empty to disable it.") }
-            else { Text("Leave a field empty to disable it.") }
+            if rule.isGenericDefault { HUDListFooter("Generic default, not a Nissan specification. Leave a field empty to disable it.") }
+            else { HUDListFooter("Leave a field empty to disable it.") }
         }
     }
 
     private func limitRow(_ title: String, _ rule: ThresholdRule, _ kp: WritableKeyPath<ThresholdRule, Double?>,
                           _ unit: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            TextField("Off", text: Binding(
-                get: { rule[keyPath: kp].map { Self.format($0) } ?? "" },
-                set: { text in
-                    let v = Double(text.replacingOccurrences(of: ",", with: "."))
-                    write(rule.id) { r in
-                        r[keyPath: kp] = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v ?? r[keyPath: kp]
-                        r.isGenericDefault = false
-                    }
-                }))
-                .keyboardType(.numbersAndPunctuation)
-                .multilineTextAlignment(.trailing)
-                .font(HUDTheme.consoleFont)
-                .frame(width: 80)
-            Text(unit).font(HUDTheme.unitFont).foregroundStyle(palette.textSecondary).frame(width: 32, alignment: .leading)
+        HUDFieldRow(title) {
+            HStack(spacing: 8) {
+                TextField("Off", text: Binding(
+                    get: { rule[keyPath: kp].map { Self.format($0) } ?? "" },
+                    set: { text in
+                        let v = Double(text.replacingOccurrences(of: ",", with: "."))
+                        write(rule.id) { r in
+                            r[keyPath: kp] = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v ?? r[keyPath: kp]
+                            r.isGenericDefault = false
+                        }
+                    }))
+                    .keyboardType(.numbersAndPunctuation)
+                    .monospacedDigit()
+                    .accessibilityLabel(unit.isEmpty ? title : "\(title), \(unit)")
+                Text(unit).font(HUDTheme.unitFont).foregroundStyle(palette.textSecondary)
+                    .fixedSize()
+                    .frame(minWidth: unitWidth, alignment: .leading)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(minHeight: HUDTheme.minTouch)
     }

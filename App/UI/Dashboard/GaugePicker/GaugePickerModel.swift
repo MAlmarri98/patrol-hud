@@ -1,4 +1,4 @@
-// GaugePickerModel.swift. Pure filtering and layout edits for the gauge picker (DESIGN 17.5). No SwiftUI.
+// GaugePickerModel.swift. Pure filtering and layout edits for the gauge picker (DESIGN 17.5). No SwiftUI views.
 import Foundation
 import SwiftUI
 import PIDDecoding

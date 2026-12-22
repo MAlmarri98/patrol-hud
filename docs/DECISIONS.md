@@ -2,6 +2,14 @@
 
 Newest first. Format: date, change, reason, found by.
 
+## 2026-12-22: Conformance review of the Ridge redesign (architect)
+- **Changed:** the phone UI follows the "Ridge" DESIGN.md: a solid tapered RPM arc instead of a segmented one, plus shared components in `Shared/HUDKit` and `App/UI/Components`. PLAN 4.3 has been updated.
+  - Found by: ui-ux-designer (design), developer (build).
+- **Changed (accepted):** charts are built as `HUDTimeChart` and `HUDChartRule`, not the `.hudChart()` and `HUDReferenceRule` named in DESIGN section 11.
+  - Why: the names differ only, and every caller uses the built names.
+  - Found by: architect.
+- **Status:** reviewed by reading only. The first CI run must confirm it compiles.
+
 ## 2026-12-20: Conformance review after stages 1-5 (architect)
 - **Changed (accepted):** the CarPlay tabs are Engine (grid), Status (list with image row) and Faults (read-only DTC list), replacing PLAN's status grid, gauges list and alerts list. PLAN 4.5 has been updated.
   - Why: it follows DESIGN.md section 14, stays within Tab/Grid/List templates and the 8-button/12-item/depth-2 limits, and has no clearing in CarPlay. An App Review risk is logged in PLAN section 10.

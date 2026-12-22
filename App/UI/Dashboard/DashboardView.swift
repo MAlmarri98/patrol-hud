@@ -83,7 +83,7 @@ struct DashboardView: View {
                     .overlay(alignment: .top) {
                         CompactHeroHeader(shown: headerShown, speedDriver: speedDriver, onSelect: select)
                             .padding(.horizontal, margin)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: headerShown)
+                            .hudAnimation(.header, value: headerShown)
                     }
                     .accessibilityLabel("Dashboard gauges")
                 }
@@ -113,7 +113,7 @@ struct DashboardView: View {
         let regular = size.width >= 400
         let hero = portraitHero(size, contentWidth: contentWidth)
         return VStack(spacing: HUDTheme.gap) {
-            collapsingHero(RPMArcGauge(maxSpeedFont: 88, speedDriver: speedDriver, onSelect: heroSelect)
+            collapsingHero(RPMArcGauge(landscape: false, speedDriver: speedDriver, onSelect: heroSelect)
                 .frame(width: hero, height: hero)
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
             HStack(spacing: HUDTheme.gap) {
@@ -140,7 +140,7 @@ struct DashboardView: View {
                 SideGauge(key: layout.left, style: .card, sweepDelay: 0.15,
                           onSelect: select, onLongPress: openPicker)
                     .frame(width: flankWidth)
-                collapsingHero(RPMArcGauge(maxSpeedFont: 104, speedDriver: speedDriver, onSelect: heroSelect)
+                collapsingHero(RPMArcGauge(landscape: true, speedDriver: speedDriver, onSelect: heroSelect)
                     .frame(width: hero, height: hero)
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in heroLongPressed() }))
                     .frame(maxWidth: .infinity)
@@ -170,18 +170,14 @@ struct DashboardView: View {
         max(size.height * 0.80, 220)
     }
 
-    /// Scroll-linked collapse of the hero gauge: slower drift (parallax), shrink, fade and blur.
+    /// Scroll-linked collapse of the hero gauge: shrink and fade only (fade only under Reduce Motion).
     /// The compact header takes over the readout, so the clipped hero digits are never the only speed shown.
     private func collapsingHero<V: View>(_ content: V) -> some View {
         let p = collapse
         let scale: CGFloat = reduceMotion ? 1 : CGFloat(HeroCollapse.heroScale(progress: p))
-        let drift: CGFloat = (reduceMotion || p < HeroCollapse.snapBelow) ? 0 : CGFloat(20 * p)
-        let blur: CGFloat = reduceMotion ? 0 : CGFloat(HeroCollapse.heroBlur(progress: p))
         let fade: Double = HeroCollapse.heroOpacity(progress: p)
         return content
             .scaleEffect(scale, anchor: .center)
-            .offset(y: drift)
-            .blur(radius: blur)
             .opacity(fade)
     }
 

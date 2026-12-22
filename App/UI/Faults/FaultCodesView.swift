@@ -48,28 +48,26 @@ struct FaultCodesView: View {
                     Section {
                         Label {
                             VStack(alignment: .leading) {
-                                Text("Could not read codes").font(.headline)
-                                Text(errorText).font(.footnote)
+                                Text("Could not read codes").font(.headline).foregroundStyle(palette.textPrimary)
+                                Text(errorText).font(.footnote).foregroundStyle(palette.textSecondary)
                             }
-                        } icon: { Image(systemName: HUDSeverity.warning.symbol ?? "exclamationmark.triangle.fill") }
-                        .foregroundStyle(palette.warn)
+                        } icon: {
+                            Image(systemName: HUDSeverity.warning.symbol ?? "exclamationmark.triangle.fill")
+                                .foregroundStyle(palette.warn)
+                        }
                         .listRowBackground(palette.surface)
                     }
                 }
                 let shown = codes.filter { $0.kind == (tab == .stored ? .stored : .pending) }
-                if hasRead && shown.isEmpty && errorText == nil {
+                if hasRead && errorText == nil {
                     Section {
-                        VStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle").font(.system(size: 40)).foregroundStyle(palette.accent)
-                            Text(tab == .stored ? "No codes stored" : "No pending codes")
-                                .foregroundStyle(palette.textPrimary)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 24)
-                        .listRowBackground(Color.clear)
+                        summary(count: shown.count, other: codes.count - shown.count)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
                 } else if !hasRead && errorText == nil && !consultMode {
                     Section {
-                        Text("Tap Read Codes to ask the ECU. Connect or start Demo first.")
+                        Text("Tap Read codes to ask the ECU. Connect or start Demo first.")
                             .foregroundStyle(palette.textSecondary)
                             .listRowBackground(Color.clear)
                     }
@@ -77,30 +75,32 @@ struct FaultCodesView: View {
                 if !shown.isEmpty {
                     Section {
                         ForEach(shown, id: \.code) { dtc in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(dtc.code).font(HUDTheme.numeral(size: 20)).foregroundStyle(palette.textPrimary)
-                                Text("Description not available").font(.footnote)
-                                    .foregroundStyle(palette.textSecondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .listRowBackground(palette.surface)
+                            codeRow(dtc)
+                                .listRowBackground(palette.surface)
+                                .listRowSeparatorTint(palette.hairline)
                         }
                     }
                 }
                 Section {
                     Button { Task { await read() } } label: {
-                        HStack { Label("Read Codes", systemImage: "arrow.clockwise"); Spacer(); if isReading { ProgressView() } }
+                        HStack { Label("Read codes", systemImage: "arrow.clockwise"); Spacer(); if isReading { ProgressView() } }
                     }
                     .disabled(isReading || consultMode)
+                    .listRowBackground(palette.surface)
                     Button(role: .destructive) {
                         engineOffConfirmed = false
                         showConfirm = true
-                    } label: { Label("Clear Codes", systemImage: "trash") }
+                    } label: { Label("Clear codes", systemImage: "trash") }
                     .disabled(!engineOff || isReading || consultMode)
+                    .listRowBackground(palette.surface)
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if engineRunning {
-                            Text("Turn the engine off (ignition on) to clear codes.").foregroundStyle(palette.warn)
+                            Label {
+                                Text("Turn the engine off (ignition on) to clear codes.").foregroundStyle(palette.textPrimary)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(palette.warn)
+                            }
                         } else if !engineOff {
                             Text("Engine state unknown. Clearing is available once the app sees the engine off with the ignition on.")
                         }
@@ -110,34 +110,93 @@ struct FaultCodesView: View {
             }
             .scrollContentBackground(.hidden)
             .background(palette.bg)
-            .navigationTitle("Fault Codes")
+            .navigationTitle("Fault codes")
             .refreshable { if !consultMode { await read() } }
             .sheet(isPresented: $showConfirm) { confirmSheet }
         }
     }
 
-    private var confirmSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Clear fault codes?").font(.title2.bold()).foregroundStyle(palette.textPrimary)
-                Text("This erases stored codes and freeze-frame data. Readiness monitors reset. This cannot be undone.")
+    private func summary(count: Int, other: Int) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: count == 0 ? "checkmark.circle" : "exclamationmark.triangle.fill")
+                .font(.title)
+                .foregroundStyle(count == 0 ? palette.accent : palette.warn)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summaryTitle(count: count))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(summaryDetail(count: count, other: other))
+                    .font(.subheadline)
                     .foregroundStyle(palette.textSecondary)
-                Toggle("Engine is off", isOn: $engineOffConfirmed)
-                    .frame(minHeight: HUDTheme.minTouch)
-                Spacer()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hudCard()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func summaryTitle(count: Int) -> String {
+        if count == 0 { return tab == .stored ? "No codes stored" : "No pending codes" }
+        return count == 1 ? "1 fault" : "\(count) faults"
+    }
+
+    /// Points to the other tab when it has codes, so an empty tab never reads as "all clear".
+    private func summaryDetail(count: Int, other: Int) -> String {
+        if other > 0 { return tab == .stored ? "Pending codes: \(other)" : "Stored codes: \(other)" }
+        return count == 0 ? "No faults" : tab == .stored ? "Stored in the ECU" : "Not confirmed yet"
+    }
+
+    private func codeRow(_ dtc: DTC) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dtc.code)
+                    .font(.system(.title3, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text("Description not available")
+                    .font(.footnote)
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if tab == .stored { HUDTag("Stored", kind: .warn) } else { HUDTag("Pending", kind: .neutral) }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var confirmSheet: some View {
+        let canClear = engineOffConfirmed && engineOff
+        return NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Clear fault codes?").font(.title2.bold()).foregroundStyle(palette.textPrimary)
+                        Text("This erases stored codes and freeze-frame data. Readiness monitors reset. This cannot be undone.")
+                            .foregroundStyle(palette.textSecondary)
+                        Toggle("Engine is off", isOn: $engineOffConfirmed)
+                            .frame(minHeight: HUDTheme.minTouch)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
                 Button(role: .destructive) {
                     showConfirm = false
                     Task { await clear() }
-                } label: { Text("Clear Codes").frame(maxWidth: .infinity, minHeight: HUDTheme.minTouch) }
-                .buttonStyle(.borderedProminent).tint(palette.crit)
-                .disabled(!engineOffConfirmed || !engineOff)
+                } label: {
+                    Text("Clear codes")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(canClear ? Color.white : palette.stale)
+                        .frame(maxWidth: .infinity, minHeight: HUDTheme.minTouch)
+                }
+                .buttonStyle(.borderedProminent).tint(palette.critFill)
+                .disabled(!canClear)
                 Button("Cancel", role: .cancel) { showConfirm = false }
                     .frame(maxWidth: .infinity, minHeight: HUDTheme.minTouch)
             }
             .padding(HUDTheme.marginPortrait)
             .background(palette.bg)
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func read() async {

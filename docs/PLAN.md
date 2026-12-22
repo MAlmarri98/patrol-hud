@@ -398,7 +398,7 @@ public struct SimOptions: Sendable { public var failAutoDetect = false; public v
 ```
 App/UI/RootView.swift                       tab/nav shell: Dashboard | Trips | Faults | Diagnostics | Settings
 App/UI/Dashboard/DashboardView.swift        portrait + landscape layouts, TimelineView(.animation) for 60 fps
-App/UI/Dashboard/RPMArcGauge.swift          segmented arc, redline from EngineProfile, peak-hold marker (`changed`: WP5 PeakTracker, reset on long-press and trip start), speed inside
+App/UI/Dashboard/RPMArcGauge.swift          solid tapered arc (`changed` 2026-12-22, Ridge), redline from EngineProfile, peak-hold marker (`changed`: WP5 PeakTracker, reset on long-press and trip start), speed inside
 App/UI/Dashboard/SideGauge.swift            coolant / voltage (any MetricKey per GaugeLayout)
 App/UI/Dashboard/SecondaryStrip.swift       up to 6 small gauges
 App/UI/Dashboard/StartupSweep.swift         decorative needle sweep; digits show "--" during sweep
@@ -414,6 +414,8 @@ Shared/HUDKit/HUDTheme.swift                colors, fonts (monospaced digits), g
 Shared/HUDKit/ArcGaugeShape.swift           segmented arc + ticks (reused by widget, LA, CarPlay renderer)
 Shared/HUDKit/MiniArcGauge.swift            small arc for LA small family, widget, CarPlay images
 Shared/HUDKit/NeedleSmoother.swift          critically damped interpolation between real samples; snaps when Reduce Motion
+Shared/HUDKit/TaperedArc.swift, HUDComponents.swift   Ridge shapes and shared text/stat components (`changed` 2026-12-22)
+App/UI/Components/HUDChart.swift, HUDControls.swift, HUDList.swift   Ridge charts, buttons, list rows (`changed` 2026-12-22)
 ```
 Smoothing applies to the arc and needle only. Numbers show the latest real sample through `ReadingFormatter`.
 

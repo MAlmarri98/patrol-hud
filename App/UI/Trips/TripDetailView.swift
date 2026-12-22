@@ -1,6 +1,5 @@
 // TripDetailView.swift (WP5). Charts per metric plus CSV share.
 import SwiftUI
-import Charts
 import PIDDecoding
 import ELM327
 import VehicleState
@@ -9,6 +8,7 @@ struct TripDetailView: View {
     var ref: TripSummaryRef
     @Environment(AppModel.self) private var model
     @Environment(\.hudPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var trip: Trip?
     @State private var csvURL: URL?
     @State private var error: String?
@@ -17,17 +17,21 @@ struct TripDetailView: View {
         ScrollView {
             VStack(spacing: HUDTheme.gap) {
                 if let error {
-                    Text(error).foregroundStyle(palette.warn).hudCard()
+                    Label { Text(error).foregroundStyle(palette.textPrimary) } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(palette.warn)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .hudCard()
                 }
                 if let trip {
                     summary(trip)
-                    chart(trip, key: .standard(.speed), title: "SPEED", unit: "km/h", color: palette.accent, rules: [])
-                    chart(trip, key: .standard(.rpm), title: "RPM", unit: "rpm", color: palette.accent,
-                          rules: [(model.settings.engine.redlineRPM, palette.crit)])
-                    chart(trip, key: .standard(.coolant), title: "COOLANT", unit: "\u{00B0}C", color: palette.accent,
-                          rules: thresholds(for: .standard(.coolant)))
-                    chart(trip, key: .standard(.voltage), title: "VOLTAGE", unit: "V", color: palette.accent,
-                          rules: thresholds(for: .standard(.voltage)))
+                    HUDTimeChart(title: "Speed", unit: "km/h", points: points(trip, .standard(.speed)))
+                    HUDTimeChart(title: "RPM", unit: "rpm", points: points(trip, .standard(.rpm)),
+                                 rules: [redlineRule])
+                    HUDTimeChart(title: "Coolant", unit: "\u{00B0}C", points: points(trip, .standard(.coolant)),
+                                 rules: thresholds(for: .standard(.coolant)))
+                    HUDTimeChart(title: "Voltage", unit: "V", decimals: 1, points: points(trip, .standard(.voltage)),
+                                 rules: thresholds(for: .standard(.voltage)))
                 } else if error == nil {
                     ProgressView().padding()
                 }
@@ -49,93 +53,51 @@ struct TripDetailView: View {
 
     private func summary(_ t: Trip) -> some View {
         let s = t.summary
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                kv("DURATION", TripListView.format(duration: TripListView.seconds(s.duration)))
-                Spacer()
-                kv("DISTANCE", s.distanceKm.map { String(format: "%.1f km", $0) } ?? ReadingFormatter.placeholder)
-            }
-            HStack {
-                kv("MAX RPM", s.maxRPM.map { String(format: "%.0f", $0) } ?? ReadingFormatter.placeholder)
-                Spacer()
-                kv("MAX COOLANT", s.maxCoolant.map { String(format: "%.0f \u{00B0}C", $0) } ?? ReadingFormatter.placeholder)
-                Spacer()
-                kv("MIN VOLT", s.minVoltage.map { String(format: "%.1f V", $0) } ?? ReadingFormatter.placeholder)
-            }
-            HStack {
-                kv("FUEL USED (APPROX.)", s.fuelLiters.map { String(format: "%.1f L", $0) } ?? ReadingFormatter.placeholder)
-                Spacer()
-                kv("AVG (APPROX.)", s.avgLitersPer100.map { String(format: "%.1f L/100 km", $0) } ?? ReadingFormatter.placeholder)
-            }
+        let seconds = TripListView.seconds(s.duration)
+        let average = s.distanceKm.flatMap { seconds > 0 ? $0 / (seconds / 3600) : nil }
+        let columns = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap, alignment: .topLeading),
+                            count: HUDTheme.columns(2, for: typeSize))
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+            HUDStat(label: "Duration", value: TripListView.format(duration: seconds))
+            HUDStat(label: "Distance", value: text(s.distanceKm, 1), unit: "km")
+            HUDStat(label: "Average speed", value: text(average, 0), unit: "km/h", isReference: true)
+            HUDStat(label: "Max RPM", value: text(s.maxRPM, 0), unit: "rpm", isReference: true)
+            HUDStat(label: "Max coolant", value: text(s.maxCoolant, 0), unit: "\u{00B0}C", isReference: true)
+            HUDStat(label: "Min voltage", value: text(s.minVoltage, 1), unit: "V", isReference: true)
+            HUDStat(label: "Fuel used (approx.)", value: text(s.fuelLiters, 1), unit: "L", isReference: true)
+            HUDStat(label: "Average (approx.)", value: text(s.avgLitersPer100, 1), unit: "L/100 km", isReference: true)
         }
         .hudCard()
     }
 
-    private func kv(_ k: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HUDLabel(k)
-            Text(v).font(HUDTheme.numeral(size: 20)).foregroundStyle(palette.textPrimary)
-        }
-        .accessibilityElement(children: .combine)
+    private func text(_ value: Double?, _ decimals: Int) -> String {
+        guard let value, value.isFinite else { return ReadingFormatter.placeholder }
+        return String(format: "%.\(decimals)f", value)
     }
 
-    private func thresholds(for key: MetricKey) -> [(Double, Color)] {
+    private var redlineRule: HUDChartRule {
+        let rpm = model.settings.engine.redlineRPM
+        return HUDChartRule(id: 0, value: rpm, label: "Redline \(plain(rpm))", severity: .critical)
+    }
+
+    private func thresholds(for key: MetricKey) -> [HUDChartRule] {
         guard let r = model.settings.alerts.rules.first(where: { $0.metric == key }) else { return [] }
-        var out: [(Double, Color)] = []
-        if let v = r.warnAbove { out.append((v, palette.warn)) }
-        if let v = r.critAbove { out.append((v, palette.crit)) }
-        if let v = r.warnBelow { out.append((v, palette.warn)) }
-        if let v = r.critBelow { out.append((v, palette.crit)) }
-        return out
-    }
-
-    private struct Point: Identifiable { let id: Int; let date: Date; let value: Double }
-
-    private func points(_ t: Trip, _ key: MetricKey) -> [Point] {
-        t.rows.enumerated().compactMap { i, r in r.values[key].map { Point(id: i, date: r.date, value: $0) } }
-    }
-
-    @ViewBuilder
-    private func chart(_ t: Trip, key: MetricKey, title: String, unit: String, color: Color,
-                       rules: [(Double, Color)]) -> some View {
-        let pts = points(t, key)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack { HUDLabel(title); Spacer(); Text(unit).font(HUDTheme.unitFont).foregroundStyle(palette.textSecondary) }
-            if pts.isEmpty {
-                Text("No data recorded").font(.footnote).foregroundStyle(palette.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 60)
-            } else {
-                Chart {
-                    ForEach(pts) { p in
-                        LineMark(x: .value("Time", p.date), y: .value(title, p.value))
-                            .foregroundStyle(color).interpolationMethod(.linear)
-                    }
-                    ForEach(Array(rules.enumerated()), id: \.offset) { _, r in
-                        RuleMark(y: .value("Threshold", r.0))
-                            .foregroundStyle(r.1)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    }
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                    AxisGridLine().foregroundStyle(palette.hairline)
-                    AxisValueLabel(format: .dateTime.hour().minute()).foregroundStyle(palette.textSecondary)
-                } }
-                .chartYAxis { AxisMarks { _ in
-                    AxisGridLine().foregroundStyle(palette.hairline)
-                    AxisValueLabel().foregroundStyle(palette.textSecondary)
-                } }
-                .frame(height: 140)
-                .accessibilityLabel("\(title) chart")
-                .accessibilityValue(summaryText(pts, unit))
-            }
+        let limits: [(Double?, String, HUDSeverity)] = [
+            (r.warnAbove, "Warning", .warning), (r.critAbove, "Critical", .critical),
+            (r.warnBelow, "Low warning", .warning), (r.critBelow, "Low critical", .critical),
+        ]
+        return limits.enumerated().compactMap { index, limit in
+            guard let value = limit.0 else { return nil }
+            return HUDChartRule(id: index, value: value, label: "\(limit.1) \(plain(value))", severity: limit.2)
         }
-        .hudCard()
     }
 
-    private func summaryText(_ pts: [Point], _ unit: String) -> String {
-        guard let lo = pts.map(\.value).min(), let hi = pts.map(\.value).max() else { return "No data" }
-        return String(format: "Minimum %.0f, maximum %.0f %@", lo, hi, unit)
+    private func plain(_ value: Double) -> String {
+        value.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))
+    }
+
+    private func points(_ t: Trip, _ key: MetricKey) -> [HUDChartPoint] {
+        HUDChartPoint.segmented(t.rows.compactMap { row in row.values[key].map { (date: row.date, value: $0) } })
     }
 
     private func load() {

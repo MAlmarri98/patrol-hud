@@ -92,6 +92,23 @@ struct MetricInfo {
         if let c = rule.critBelow { out.append(ArcBand(from: 0, to: fraction(c), severity: .critical)) }
         return out.filter { $0.to > $0.from }
     }
+
+    /// Warn / crit thresholds that fall inside the range, as notches for the linear scale.
+    func thresholdMarks(rules: [ThresholdRule]) -> [ScaleMark] {
+        guard let rule = rules.first(where: { $0.metric == key }) else { return [] }
+        let limits: [(Double?, HUDSeverity)] = [(rule.warnBelow, .warning), (rule.warnAbove, .warning),
+                                                (rule.critBelow, .critical), (rule.critAbove, .critical)]
+        return limits.compactMap { limit, severity in
+            guard let limit, limit > range.lowerBound, limit < range.upperBound else { return nil }
+            return ScaleMark(position: fraction(limit), severity: severity)
+        }
+    }
+}
+
+/// Threshold position (0...1) on a linear scale.
+struct ScaleMark: Equatable, Sendable {
+    var position: Double
+    var severity: HUDSeverity
 }
 
 extension AlertLevel {

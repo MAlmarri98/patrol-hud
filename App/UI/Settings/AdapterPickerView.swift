@@ -12,27 +12,31 @@ struct AdapterPickerView: View {
     var body: some View {
         List {
             if let a = model.settings.adapter {
-                Section("Remembered adapter") {
-                    HStack {
+                Section {
+                    HUDAdaptiveStack {
                         Text(a.name).foregroundStyle(palette.textPrimary)
-                        Spacer()
-                        Button("Forget", role: .destructive) {
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(role: .destructive) {
                             var s = model.settings; s.adapter = nil; model.settings = s
+                        } label: {
+                            HUDDestructiveLabel("Forget", systemImage: "trash")
                         }
+                        .buttonStyle(HUDSecondaryButtonStyle(fillsWidth: false))
                     }
-                }
+                } header: { HUDListHeader("Remembered adapter") }
+                .hudRow()
             }
             Section {
                 ForEach(scanner.devices, id: \.id) { d in
                     Button { choose(d) } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
+                        HUDAdaptiveStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(d.name ?? "Unnamed device").foregroundStyle(palette.textPrimary)
                                 if d.looksLikeOBD {
-                                    Text("Looks like an OBD adapter").font(.caption).foregroundStyle(palette.accent)
+                                    Label("Looks like an OBD adapter", systemImage: "checkmark.circle").font(HUDTheme.labelFont).foregroundStyle(palette.accent)
                                 }
                             }
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Text("\(d.rssi) dBm").font(HUDTheme.consoleFont).foregroundStyle(palette.textSecondary)
                         }
                         .frame(minHeight: HUDTheme.minTouch)
@@ -45,12 +49,11 @@ struct AdapterPickerView: View {
                         .foregroundStyle(palette.textSecondary)
                 }
             } header: {
-                HStack { Text("Nearby"); if scanner.isScanning { ProgressView().controlSize(.mini) } }
+                HStack { HUDListHeader("Nearby"); if scanner.isScanning { ProgressView().controlSize(.mini) } }
             }
-            .listRowBackground(palette.surface)
+            .hudRow()
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.bg)
+        .hudList()
         .navigationTitle("Adapter")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

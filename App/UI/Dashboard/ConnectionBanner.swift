@@ -11,22 +11,48 @@ struct ConnectionBanner: View {
     @Environment(\.hudPalette) private var palette
 
     var body: some View {
+        let d = describe(state)
         HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                // Shape as well as color: filled = live, ring = idle, diamond = problem, spinner = working.
+                statusMark(d)
+                    .frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
+                Image(systemName: d.symbol)
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                Text(d.text)
+                    .monospacedDigit()
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+            }
+            .font(.system(.footnote, weight: .semibold))
+            .foregroundStyle(d.tint(palette))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 36)
+            .modifier(DashboardCapsule())
+            .accessibilityElement(children: .combine)
             if isDemo {
-                Text("DEMO")
-                    .font(HUDTheme.labelFont).tracking(1.2)
-                    .foregroundStyle(palette.bg)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(palette.accent, in: .capsule)
+                HUDTag("DEMO", kind: .reference)
+                    .fixedSize()
                     .accessibilityLabel("Demo mode, simulated data")
             }
-            let d = describe(state)
-            HStack(spacing: 6) {
-                Image(systemName: d.symbol).imageScale(.small)
-                Text(d.text).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(d.tint(palette))
-            .accessibilityElement(children: .combine)
+        }
+        // The row also holds two buttons, so the text stops growing here and wraps instead.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ViewBuilder
+    private func statusMark(_ d: Desc) -> some View {
+        if d.busy {
+            ProgressView().controlSize(.mini).tint(d.tint(palette))
+        } else if d.good {
+            Circle().frame(width: 8, height: 8)
+        } else if d.warn {
+            Rectangle().frame(width: 7, height: 7).rotationEffect(.degrees(45))
+        } else {
+            Circle().strokeBorder(lineWidth: 1.5).frame(width: 8, height: 8)
         }
     }
 
@@ -35,6 +61,7 @@ struct ConnectionBanner: View {
         var symbol: String
         var warn = false
         var good = false
+        var busy = false
         func tint(_ p: HUDPalette) -> Color { warn ? p.warn : (good ? p.accent : p.textSecondary) }
     }
 
@@ -43,10 +70,10 @@ struct ConnectionBanner: View {
     private func describe(_ s: SessionState) -> Desc {
         switch s {
         case .idle: Desc(text: "Not connected", symbol: "bolt.slash")
-        case .connecting: Desc(text: "Connecting to adapter", symbol: "antenna.radiowaves.left.and.right")
-        case .initializing(let step): Desc(text: "Initialising \(step)", symbol: "gearshape")
-        case .negotiating: Desc(text: "Detecting vehicle protocol", symbol: "magnifyingglass")
-        case .discovering: Desc(text: "Reading supported data", symbol: "list.bullet")
+        case .connecting: Desc(text: "Connecting to adapter", symbol: "antenna.radiowaves.left.and.right", busy: true)
+        case .initializing(let step): Desc(text: "Initialising \(step)", symbol: "gearshape", busy: true)
+        case .negotiating: Desc(text: "Detecting vehicle protocol", symbol: "magnifyingglass", busy: true)
+        case .discovering: Desc(text: "Reading supported data", symbol: "list.bullet", busy: true)
         case .polling: Desc(text: "Live", symbol: "dot.radiowaves.left.and.right", good: true)
         case .waitingForECU(let retry):
             Desc(text: "No answer from vehicle, retry in \(seconds(retry)) s", symbol: "exclamationmark.triangle", warn: true)
@@ -59,6 +86,22 @@ struct ConnectionBanner: View {
             case .unsupported: Desc(text: "Bluetooth LE not available", symbol: "xmark.circle", warn: true)
             case .noAdapterSelected: Desc(text: "No adapter selected", symbol: "questionmark.circle", warn: true)
             }
+        }
+    }
+}
+
+/// Glass capsule for the status pill and the Refuel button; opaque with a hairline when the palette asks for it.
+struct DashboardCapsule: ViewModifier {
+    var isInteractive = false
+    @Environment(\.hudPalette) private var palette
+
+    func body(content: Content) -> some View {
+        if palette.opaqueControls {
+            content
+                .background(palette.surfaceHi, in: .capsule)
+                .overlay { Capsule().strokeBorder(palette.hairline, lineWidth: 1) }
+        } else {
+            content.glassEffect(isInteractive ? .regular.interactive() : .regular, in: .capsule)
         }
     }
 }

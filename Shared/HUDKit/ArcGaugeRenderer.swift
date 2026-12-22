@@ -1,8 +1,8 @@
-// ArcGaugeRenderer.swift (WP5). Draws one segmented arc gauge into a Canvas GraphicsContext.
-// One Canvas per gauge, no per-segment views (DESIGN.md sec. 4). SwiftUI only (shared with the widget).
+// ArcGaugeRenderer.swift (WP5). Draws one solid arc gauge into a Canvas GraphicsContext.
+// One Canvas per gauge, no filters (DESIGN.md sec. 7). SwiftUI only (shared with the widget).
 import SwiftUI
 
-/// Warn/crit band drawn as a thin tick-colored arc outside the segments (coolant thresholds).
+/// Warn/crit band drawn as a thin tick-colored arc outside the track (coolant thresholds).
 struct ArcBand: Sendable, Equatable {
     var from: Double
     var to: Double
@@ -13,7 +13,7 @@ struct ArcBand: Sendable, Equatable {
 struct ArcGaugeSpec: Sendable, Equatable {
     var geometry: ArcGeometry
     var lineWidth: CGFloat
-    /// Fraction where the redline zone starts (unlit #5A141A, lit crit).
+    /// Fraction where the redline zone starts (unlit redlineOff, lit crit).
     var redlineFrom: Double?
     /// Bipolar origin fraction (fuel trims, timing). nil = fills from the start.
     var zeroFraction: Double?
@@ -67,7 +67,7 @@ struct ArcGaugeSpec: Sendable, Equatable {
 
 /// Per-frame dynamic state.
 struct ArcGaugeState: Sendable, Equatable {
-    /// 0...1 display fraction. nil = stale / missing: segOff only, never a held value.
+    /// 0...1 display fraction. nil = stale / missing: track only, never a held value.
     var fraction: Double?
     var severity: HUDSeverity = .normal
     /// Peak marker fraction (RPM only).
@@ -79,7 +79,7 @@ struct ArcGaugeState: Sendable, Equatable {
 }
 
 enum ArcGaugeRenderer {
-    /// Radius of the segment centerline for a given canvas size.
+    /// Radius of the track centerline for a given canvas size.
     static func radius(for size: CGSize, spec: ArcGaugeSpec, palette: HUDPalette) -> CGFloat {
         let lw = spec.lineWidth + palette.strokeBoost
         let outer = min(size.width, size.height) / 2 - 1
@@ -95,16 +95,13 @@ enum ArcGaugeRenderer {
         let r = radius(for: size, spec: spec, palette: palette)
         let segStyle = StrokeStyle(lineWidth: lw, lineCap: .butt)
 
-        // 1. Unlit base (segOff; redline zone #5A141A).
-        var offPath = Path()
-        var redOffPath = Path()
-        for i in 0..<geo.segments {
-            let a = geo.segmentStart(i)
-            let p = ArcGeometry.arc(center: center, radius: r, from: a, to: a + geo.segmentSpan)
-            if isRedline(i, spec: spec) { redOffPath.addPath(p) } else { offPath.addPath(p) }
+        // 1. Track (redline zone in redlineOff).
+        let red = spec.redlineFrom.map { min(max($0, 0), 1) } ?? 1
+        func arc(_ from: Double, _ to: Double) -> Path {
+            ArcGeometry.arc(center: center, radius: r, from: geo.angle(at: from), to: geo.angle(at: to))
         }
-        ctx.stroke(offPath, with: .color(palette.segOff), style: segStyle)
-        if !redOffPath.isEmpty { ctx.stroke(redOffPath, with: .color(palette.redlineOff), style: segStyle) }
+        if red > 0 { ctx.stroke(arc(0, red), with: .color(palette.segOff), style: segStyle) }
+        if red < 1 { ctx.stroke(arc(red, 1), with: .color(palette.redlineOff), style: segStyle) }
 
         // 2. Threshold bands outside the arc.
         if !spec.bands.isEmpty {
@@ -138,7 +135,7 @@ enum ArcGaugeRenderer {
                 for (f, label) in zip(spec.majorTicks, spec.majorLabels) {
                     let pt = ArcGeometry.point(center: center, radius: lr, degrees: geo.angle(at: f))
                     let text = Text(label)
-                        .font(.system(size: spec.labelSize, weight: .semibold, design: .monospaced))
+                        .font(HUDTheme.numeral(size: spec.labelSize))
                         .foregroundStyle(palette.textSecondary.opacity(state.tickOpacity))
                     ctx.draw(text, at: pt, anchor: .center)
                 }
@@ -154,33 +151,36 @@ enum ArcGaugeRenderer {
             ctx.stroke(zp, with: .color(palette.textSecondary), lineWidth: 2)
         }
 
-        // 4. Lit segments (only with a real value).
-        if let f = state.fraction {
-            let f = min(max(f, 0), 1)
+        // 4. Lit arc and needle-coloured tip (only with a real value).
+        if let raw = state.fraction, raw.isFinite {
+            let f = min(max(raw, 0), 1)
             let lo = spec.zeroFraction.map { min($0, f) } ?? 0
             let hi = spec.zeroFraction.map { max($0, f) } ?? f
             let tint = state.severity.color(palette)
-            var litFull = Path()
-            var redFull = Path()
-            var partials: [(Path, Double, Bool)] = []
-            for i in 0..<geo.segments {
-                let c = geo.coverage(i, lo: lo, hi: hi)
-                guard c > 0.02 else { continue }
-                let a = geo.segmentStart(i)
-                let p = ArcGeometry.arc(center: center, radius: r, from: a, to: a + geo.segmentSpan)
-                let red = isRedline(i, spec: spec)
-                if c >= 0.98 {
-                    if red { redFull.addPath(p) } else { litFull.addPath(p) }
+            let normalEnd = min(hi, red)
+            if normalEnd > lo {
+                let shading: GraphicsContext.Shading
+                if state.severity == .normal, spec.zeroFraction == nil {
+                    // Dimmed tint (not accentDim): callers may override `accent` with their own hue.
+                    let base = geo.startAngle - 20
+                    let stops = [
+                        Gradient.Stop(color: tint.opacity(0.55), location: 20 / 360),
+                        Gradient.Stop(color: tint, location: (geo.angle(at: normalEnd) - base) / 360)
+                    ]
+                    shading = .conicGradient(Gradient(stops: stops), center: center, angle: .degrees(base))
                 } else {
-                    partials.append((p, c, red))
+                    shading = .color(tint)
                 }
+                ctx.stroke(arc(lo, normalEnd), with: shading, style: segStyle)
             }
-            let glow = palette.glow
-            stroke(&ctx, litFull, color: tint, style: segStyle, glow: glow)
-            stroke(&ctx, redFull, color: palette.crit, style: segStyle, glow: glow)
-            for (p, c, red) in partials {
-                ctx.stroke(p, with: .color((red ? palette.crit : tint).opacity(c)), style: segStyle)
+            if hi > max(lo, red) {
+                ctx.stroke(arc(max(lo, red), hi), with: .color(palette.crit), style: segStyle)
             }
+            let a = geo.angle(at: f)
+            var tip = Path()
+            tip.move(to: ArcGeometry.point(center: center, radius: r - lw / 2 - 1, degrees: a))
+            tip.addLine(to: ArcGeometry.point(center: center, radius: r + lw / 2 + 1, degrees: a))
+            ctx.stroke(tip, with: .color(palette.needle), style: StrokeStyle(lineWidth: 3, lineCap: .butt))
         }
 
         // 5. Critical outline (pulse 1 Hz, static under Reduce Motion).
@@ -197,25 +197,7 @@ enum ArcGaugeRenderer {
             var mp = Path()
             mp.move(to: ArcGeometry.point(center: center, radius: r - 8, degrees: a))
             mp.addLine(to: ArcGeometry.point(center: center, radius: r + 8, degrees: a))
-            ctx.stroke(mp, with: .color(palette.accent), style: StrokeStyle(lineWidth: 3, lineCap: .butt))
-        }
-    }
-
-    private static func isRedline(_ i: Int, spec: ArcGaugeSpec) -> Bool {
-        guard let red = spec.redlineFrom else { return false }
-        return spec.geometry.segmentInterval(i).lowerBound >= red - 0.0001
-    }
-
-    /// Glow = lit color @0.45, radius 6, lit segments only.
-    private static func stroke(_ ctx: inout GraphicsContext, _ path: Path, color: Color, style: StrokeStyle, glow: Bool) {
-        guard !path.isEmpty else { return }
-        if glow {
-            ctx.drawLayer { layer in
-                layer.addFilter(.shadow(color: color.opacity(0.45), radius: 6))
-                layer.stroke(path, with: .color(color), style: style)
-            }
-        } else {
-            ctx.stroke(path, with: .color(color), style: style)
+            ctx.stroke(mp, with: .color(palette.reference), style: StrokeStyle(lineWidth: 3, lineCap: .butt))
         }
     }
 }

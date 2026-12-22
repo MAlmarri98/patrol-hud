@@ -1,11 +1,11 @@
-// SecondaryStrip.swift (WP5, DESIGN.md sec. 17.3). Secondary tiles from the user's layout (up to 6) in an adaptive grid.
+// SecondaryStrip.swift (WP5, DESIGN.md sec. 7). Secondary tiles from the user's layout (up to 6) in an adaptive grid.
 import SwiftUI
 import PIDDecoding
 import ELM327
 
 struct SecondaryStrip: View {
     var keys: [MetricKey]
-    /// Maximum columns (3 portrait, 2 landscape). Adaptive grid never goes below 104 pt per tile.
+    /// Maximum columns (3 portrait, 2 landscape). Accessibility Dynamic Type drops to 2, then 1.
     var columns: Int = 3
     var regular: Bool = false
     var onSelect: (MetricKey) -> Void = { _ in }
@@ -14,7 +14,7 @@ struct SecondaryStrip: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let cols = columnCount
+        let cols = HUDTheme.columns(max(columns, 1), for: typeSize)
         let grid = Array(repeating: GridItem(.flexible(), spacing: HUDTheme.gap, alignment: .top), count: cols)
         let fuelKey = ConsultIIMetrics.fuelEconomy.key
         let rangeKey = ConsultIIMetrics.fuelRange.key
@@ -28,13 +28,5 @@ struct SecondaryStrip: View {
             if keys.contains(fuelKey) { FuelEconomyCard() }
             if keys.contains(rangeKey) { FuelRangeCard() }
         }
-    }
-
-    /// Accessibility Dynamic Type drops one column (3 -> 2 -> 1).
-    private var columnCount: Int {
-        var c = max(columns, 1)
-        if typeSize >= .accessibility3 { c = 1 }
-        else if typeSize >= .accessibility1 { c = min(c, 2) }
-        return c
     }
 }
