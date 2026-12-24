@@ -1,0 +1,44 @@
+name: Android
+on:
+  push:
+    branches: [android-flutter]
+    paths: ['android_flutter/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FLUTTER_VERSION: 3.50.4
+    defaults:
+      run:
+        working-directory: android_flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Flutter
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar xJ
+          echo "$PWD/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: android-debug-key-v1 }
+      - run: bash tool/prepare.sh
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build apk --release --build-number ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PatrolHUD-android-apk
+          path: |
+            android_flutter/build/app/outputs/flutter-apk/app-release.apk
+            android_flutter/pubspec.lock
+          if-no-files-found: error

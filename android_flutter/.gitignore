@@ -1,0 +1,27 @@
+# Flutter
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+
+# Made or copied by tool/prepare.sh
+assets/
+test/fixtures/jumeirah-fixture.bin
+
+# The Android project files come from "flutter create" in tool/prepare.sh. Only our own are kept.
+android/*
+!android/app/
+android/app/*
+!android/app/src/
+!android/app/proguard-rules.pro
+android/app/src/*
+!android/app/src/main/
+android/app/src/main/*
+!android/app/src/main/AndroidManifest.xml
+!android/app/src/main/kotlin/
+
+# Never commit signing keys
+*.jks
+*.keystore
+key.properties

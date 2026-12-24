@@ -2,6 +2,16 @@
 
 Newest first. Format: date, change, reason, found by.
 
+## 2026-12-24: Android version planned (architect)
+- **Added:** `docs/ANDROID_PLAN.md`, the parity checklist `docs/ANDROID.md` and the shared types in `android_flutter/lib/core/interfaces.dart`. Status `planned`; the iPhone plan is unchanged.
+  - Why: the client wants a 1:1 Android copy, with an early test APK first (milestone 1) and full parity after it (milestone 2).
+- **Chosen:** own Kotlin code for Bluetooth Classic, `universal_ble` for Bluetooth LE.
+  - Why: the usual packages have a paid commercial licence, a GPL licence, or are out of date.
+  - Found by: architect, from pub.dev on 2026-12-24.
+- **Chosen:** Inter, Roboto Flex and Cupertino Icons instead of Apple's font and symbols.
+  - Why: Apple's licence does not allow them on Android.
+- **Open:** `ci.yml` would start macOS jobs for pushes to `android-flutter`; the one-line fix is in ANDROID_PLAN section 5.
+
 ## 2026-12-22: Sideways dashboard built and reviewed (architect)
 - **Status:** PLAN section 12 is marked `built`. No code was changed in the review. The first iOS compile and the phone checks are still to come.
 - **Accepted:** with no tiles, a message lies over the bottom of the side gauge instead of taking a place in the column.

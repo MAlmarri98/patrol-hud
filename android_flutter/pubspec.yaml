@@ -1,0 +1,47 @@
+name: app
+description: Patrol HUD for Android.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: 2.0.0
+  geolocator: 14.2.0
+  material_ui: 1.14.0
+  path_provider: 2.1.7
+  permission_handler: 13.1.1
+  sensors_plus: 7.1.1
+  share_plus: 13.3.1
+  universal_ble: 3.5.1
+
+dev_dependencies:
+  flutter_launcher_icons: 0.14.4
+  flutter_lints: 6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/uae-speedlimits.bin
+    - assets/fonts/Inter-OFL.txt
+    - assets/fonts/RobotoFlex-OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: RobotoFlex
+      fonts:
+        - asset: assets/fonts/RobotoFlex.ttf
+
+flutter_launcher_icons:
+  android: true
+  image_path: assets/AppIcon-1024.png
+  min_sdk_android: 24
+  adaptive_icon_background: "#070B0E"
+  adaptive_icon_foreground: assets/AppIcon-1024.png

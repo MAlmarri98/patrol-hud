@@ -1,6 +1,6 @@
 # PATROL HUD: Technical Plan
 
-Status legend: `planned` | `built` | `changed`. Owner of this file: architect. Visual spec: `docs/DESIGN.md` (ui-ux-designer).
+Status legend: `planned` | `built` | `changed`. Owner of this file: architect. Visual spec: `docs/DESIGN.md` (ui-ux-designer). Android version: `docs/ANDROID_PLAN.md`.
 Plan date: 2026-12-19. Every item below is `planned` unless it says otherwise.
 Status 2026-12-20 (conformance review): WP0-WP9 `built` (stages 1-5 code present; not yet compiled or tested on macOS/CI because the host is Windows). Items that differ from the original plan are marked `changed` and logged in DECISIONS.md.
 
