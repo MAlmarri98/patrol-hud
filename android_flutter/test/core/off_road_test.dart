@@ -523,7 +523,7 @@ void main() {
     });
 
     test('cardinals', () {
-      const names = <double, String>{
+      final names = <double, String>{
         0: 'N',
         22: 'N',
         23: 'NE',

@@ -2,7 +2,6 @@
 import 'dart:math' as math;
 
 import '../../core/vehicle/off_road_attitude.dart';
-import '../kit/hud_components.dart';
 import '../kit/hud_fonts.dart';
 import '../kit/hud_icons.dart';
 import '../kit/hud_theme.dart';

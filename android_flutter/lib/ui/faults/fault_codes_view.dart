@@ -3,6 +3,7 @@ import 'dart:async';
 
 import '../../app/app_scope.dart';
 import '../../core/interfaces.dart';
+import '../../core/vehicle/app_settings.dart';
 import '../components/hud_controls.dart';
 import '../components/hud_form.dart';
 import '../components/hud_list.dart';

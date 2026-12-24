@@ -133,7 +133,7 @@ class AppModel extends ChangeNotifier implements AppController {
   @override
   PhoneSensorsController get phone => _phone;
   @override
-  late final OrientationControl orientation;
+  late final OrientationController orientation;
 
   final TimeSource _time;
   final CancelToken _life = CancelToken();
@@ -675,7 +675,7 @@ class AppModel extends ChangeNotifier implements AppController {
 
   void _handleSample(Sample sample) {
     final DateTime now = _time.now();
-    if (sample.metric == const StandardMetric(MetricID.speed)) {
+    if (sample.key == const StandardMetric(MetricID.speed)) {
       _updateAcceleration((AccelerationTest test) => test.add(AccelerationPoint(
             time: sample.date,
             kmh: sample.value,
@@ -1161,6 +1161,7 @@ class AppModel extends ChangeNotifier implements AppController {
     unawaited(_rotationChanges.cancel());
     _pages.dispose();
     _speedLimit.dispose();
+    orientation.dispose();
     _phone.dispose();
     super.dispose();
   }

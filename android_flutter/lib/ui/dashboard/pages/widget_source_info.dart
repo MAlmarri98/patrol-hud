@@ -1,6 +1,5 @@
 import '../../../core/elm/consult_ii_metrics.dart';
 import '../../../core/interfaces.dart';
-import '../../../core/pid/core_types.dart';
 import '../../../core/vehicle/dashboard_page.dart';
 import '../../../core/vehicle/off_road_heading.dart';
 import '../../../core/vehicle/reading_formatter.dart';
