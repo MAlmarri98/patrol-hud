@@ -45,8 +45,15 @@ class _DashboardPagerState extends State<DashboardPager> {
       PageController(initialPage: widget.page.index, keepPage: false);
 
   /// Where the pager is, or is already heading.
-  late DashboardPageID _shown = widget.page;
+  late DashboardPageID _shown;
   bool _isMoving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Not a lazy value: it must hold the first page, not the one a change brings.
+    _shown = widget.page;
+  }
 
   @override
   void didUpdateWidget(DashboardPager old) {

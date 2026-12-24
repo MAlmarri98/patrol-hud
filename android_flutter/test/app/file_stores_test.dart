@@ -42,11 +42,12 @@ void main() {
     first
       ..write('a', 1.5)
       ..write('b', true)
-      ..write('b', null);
+      ..write('b', null)
+      ..write('last', true);
     expect(first.read('a'), 1.5);
-    // The write goes to disk in the background.
+    // The writes go to disk in the background, in order: the last one ends the wait.
     while (!File(path).existsSync() ||
-        File(path).readAsStringSync().contains('"b"')) {
+        !File(path).readAsStringSync().contains('"last"')) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     final second = await FilePreferenceStore.open(path);
