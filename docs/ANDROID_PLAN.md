@@ -150,7 +150,7 @@ class AppScope extends InheritedNotifier<ObservableListenable> {
 ## 3. Platform choices
 
 ### 3.1 Toolchain and packages (versions and licences read from pub.dev and the Flutter release list on 2026-12-24)
-- **Flutter 3.50.4 stable** (Dart 3.14.4), Java 17, compileSdk and targetSdk 36, **minSdk 24** (Android 7), all template defaults.
+- **Flutter 3.50.4 stable** (Dart 3.14.4), Java 17, targetSdk 36, **minSdk 24** (Android 7), all template defaults; compileSdk 37, set by `prepare.sh` because permission_handler needs it.
 
 | Need | Choice, exact version | Licence |
 |---|---|---|

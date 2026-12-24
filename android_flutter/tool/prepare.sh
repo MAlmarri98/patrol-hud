@@ -9,6 +9,10 @@ scaffold="${RUNNER_TEMP:-$(mktemp -d)}/scaffold"
 # 1. Android project from the template. Our own files win.
 flutter create --platforms=android --org com.patrolhud --project-name app "$scaffold"
 rsync -a --ignore-existing "$scaffold/android/" android/
+# permission_handler needs compileSdk 37; the template has 36. minSdk and targetSdk stay as they are.
+gradle=android/app/build.gradle.kts
+sed -i 's/compileSdk = flutter\.compileSdkVersion/compileSdk = 37/' "$gradle"
+grep -q 'compileSdk = 37' "$gradle"
 
 # 2. Files shared with the iPhone app.
 mkdir -p assets/fonts test/fixtures
