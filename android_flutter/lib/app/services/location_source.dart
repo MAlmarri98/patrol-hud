@@ -21,12 +21,15 @@ class InactiveLocationSource implements LocationSource {
 }
 
 class GeolocatorLocationSource implements LocationSource {
-  GeolocatorLocationSource() {
+  /// [sdk] is the Android API level, 0 when it is not known.
+  GeolocatorLocationSource({this.sdk = 0}) {
     _fixes = StreamController<PhoneLocation>.broadcast(
       onListen: _subscribe,
       onCancel: _unsubscribe,
     );
   }
+
+  final int sdk;
 
   static const Duration _retryAfter = Duration(seconds: 5);
 
@@ -95,7 +98,7 @@ class GeolocatorLocationSource implements LocationSource {
         useMSLAltitude: true,
       ),
     ).listen(
-      (position) => _fixes.add(phoneLocationOf(position)),
+      (position) => _fixes.add(phoneLocationOf(position, sdk: sdk)),
       onError: (Object _) => _restartLater(),
       onDone: _restartLater,
     );
@@ -137,11 +140,15 @@ class GeolocatorLocationSource implements LocationSource {
   }
 }
 
-/// Android gives 0 for an accuracy it does not know; the value itself is then invalid too.
-PhoneLocation phoneLocationOf(geo.Position p) {
+/// Android gives 0 for an accuracy it does not know; the value itself is then invalid too. Before
+/// API 26 Android has no accuracy for speed and course at all, so there the 0 is accepted.
+PhoneLocation phoneLocationOf(geo.Position p, {int sdk = 0}) {
+  final hasNoAccuracy = sdk > 0 && sdk < 26;
   double known(double accuracy) => accuracy > 0 ? accuracy : -1;
-  final speedAccuracy = known(p.speedAccuracy);
-  final courseAccuracy = known(p.headingAccuracy);
+  final speedAccuracy = hasNoAccuracy ? 0.0 : known(p.speedAccuracy);
+  // A course of exactly 0 is what the plugin gives when there is none, as when standing still.
+  final courseAccuracy =
+      hasNoAccuracy && p.heading != 0 ? 0.0 : known(p.headingAccuracy);
   return PhoneLocation(
     date: p.timestamp,
     lat: p.latitude,

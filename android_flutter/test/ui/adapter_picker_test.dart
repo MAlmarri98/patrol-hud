@@ -18,6 +18,28 @@ void main() {
     expect(scanner.startCount, 1);
   });
 
+  testWidgets('Android 7 to 11 is told about Location',
+      (WidgetTester tester) async {
+    final FakeAdapterScanner scanner = FakeAdapterScanner()
+      ..scanNeedsLocation = true
+      ..problem = TransportUnavailable.unauthorized;
+    await tester.pumpWidget(
+      inApp(FakeAppController(scanner: scanner), const AdapterPickerView()),
+    );
+    await tester.pump();
+    expect(find.textContaining('Location permission is needed'), findsOneWidget);
+    expect(find.textContaining('Location must be on'), findsOneWidget);
+  });
+
+  testWidgets('Android 12 and newer has no Location hint',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      inApp(FakeAppController(), const AdapterPickerView()),
+    );
+    await tester.pump();
+    expect(find.textContaining('Location'), findsNothing);
+  });
+
   testWidgets('choosing an adapter remembers it', (WidgetTester tester) async {
     final FakeAdapterScanner scanner = FakeAdapterScanner()
       ..adapters = const <DiscoveredAdapter>[

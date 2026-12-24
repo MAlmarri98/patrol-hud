@@ -2,6 +2,21 @@
 
 Newest first. Format: date, change, reason, found by.
 
+## 2026-12-24: Android choices after the parity check (developer)
+- **Chosen:** unless E63 is chosen, Android tries Consult II first, then standard OBD-II, and remembers the one that answered. The iPhone app runs only the chosen protocol.
+  - Why: the user does not have to know which protocol the car speaks.
+  - Found by: qa-reviewer, parity check.
+- **Chosen:** the Android version code is the CI run number (`flutter build apk --build-number`).
+  - Why: every CI build is higher than the one before, so it installs as an update.
+- **Chosen:** `geolocator` is pinned to 14.0.1.
+  - Why: this is the version in ANDROID_PLAN, and the one the CI build passes with.
+- **Chosen:** sideways and upright use the app's own `patrolhud/screen` channel.
+  - Why: the app needs to set the direction and also read back the actual one.
+- **Chosen:** the background connection uses a `connectedDevice` foreground service, started only after the Bluetooth permission is given.
+  - Why: Android refuses this service type without that permission.
+- **Chosen:** E63 is a protocol choice only, with no engine preset, same as the iPhone app.
+  - Why: parity with Swift.
+
 ## 2026-12-24: Android version planned (architect)
 - **Added:** `docs/ANDROID_PLAN.md`, the parity checklist `docs/ANDROID.md` and the shared types in `android_flutter/lib/core/interfaces.dart`. Status `planned`; the iPhone plan is unchanged.
   - Why: the client wants a 1:1 Android copy, with an early test APK first (milestone 1) and full parity after it (milestone 2).

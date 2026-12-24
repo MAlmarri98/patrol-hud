@@ -16,15 +16,28 @@ class InactiveBackgroundSession implements BackgroundSessionControl {
 }
 
 class ForegroundServiceSession implements BackgroundSessionControl {
-  const ForegroundServiceSession();
+  /// [mayConnect] asks for the Bluetooth permission: Android refuses the service without it.
+  ForegroundServiceSession({required this.mayConnect});
+
+  final Future<bool> Function() mayConnect;
+
+  /// Goes up on every start and stop, so a start that still waits for the answer ends quietly.
+  int _run = 0;
 
   static const MethodChannel _methods = MethodChannel('patrolhud/background');
 
   @override
-  Future<void> start() => _call('start');
+  Future<void> start() async {
+    final run = ++_run;
+    if (!await mayConnect() || run != _run) return;
+    await _call('start');
+  }
 
   @override
-  Future<void> stop() => _call('stop');
+  Future<void> stop() {
+    _run += 1;
+    return _call('stop');
+  }
 
   static Future<void> _call(String method) async {
     try {

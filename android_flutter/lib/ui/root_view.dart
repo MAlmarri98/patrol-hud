@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../app/app_scope.dart';
+import '../app/services/screen_channel.dart';
 import '../core/interfaces.dart';
 import 'app_tab.dart';
 import 'components/hud_page.dart';
@@ -194,7 +195,8 @@ class _TabShellState extends State<_TabShell> {
   Future<void> _back() async {
     final bool handled =
         await _navigators[_tab]?.currentState?.maybePop<Object?>() ?? false;
-    if (!handled) await SystemNavigator.pop();
+    // Closing the app would end the connection.
+    if (!handled) await ScreenChannel.moveToBack();
   }
 
   Widget _root(AppTab tab) => switch (tab) {

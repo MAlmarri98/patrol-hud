@@ -22,6 +22,10 @@ import 'adapter_picker_view.dart';
 import 'demo_scenario_picker.dart';
 import 'licences_view.dart';
 
+/// Set by the CI build from pubspec.yaml.
+const String _version =
+    String.fromEnvironment('APP_VERSION', defaultValue: '0.2.0');
+
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key});
 
@@ -173,7 +177,9 @@ class _SettingsViewState extends State<SettingsView> {
             'Screen direction applies to the Dashboard. Automatic follows the '
             'phone. Upright and Sideways stay fixed, even with auto-rotate '
             'off. If Automatic does not turn, turn on auto-rotate in quick '
-            'settings.',
+            'settings.\n\nNight mode: Auto acts as Off on Android, because '
+            'the app does not read the screen brightness. Choose On for '
+            'night driving.',
           ),
           children: <Widget>[
             HUDPickerRow<DashboardOrientationMode>(
@@ -379,7 +385,7 @@ class _SettingsViewState extends State<SettingsView> {
           header: const HUDListHeader('About'),
           children: <Widget>[
             hudRow(child: const HUDValueRow('App', 'PATROL HUD')),
-            hudRow(child: const HUDValueRow('Version', '0.2.0')),
+            hudRow(child: const HUDValueRow('Version', _version)),
             text(
               'Read-only OBD-II. Nothing is written to the car. No accounts or '
               'analytics. UAE speed limits are built in; the only network use '

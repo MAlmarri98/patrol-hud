@@ -1,5 +1,5 @@
-// screen_channel.dart. Keep the screen on, and the screen direction. The native side is
-// ScreenChannel.kt.
+// screen_channel.dart. Keep the screen on, the screen direction, and leaving to the home screen.
+// The native side is ScreenChannel.kt.
 
 import 'dart:async';
 
@@ -30,6 +30,17 @@ class ScreenChannel implements ScreenAwakeControl, ScreenRotation {
       // Stays upright.
     } on MissingPluginException {
       // Stays upright.
+    }
+  }
+
+  /// Shows the home screen and keeps the app and its session running. Never throws.
+  static Future<void> moveToBack() async {
+    try {
+      await _methods.invokeMethod<bool>('moveToBack');
+    } on PlatformException {
+      // The app stays in front.
+    } on MissingPluginException {
+      // The app stays in front.
     }
   }
 

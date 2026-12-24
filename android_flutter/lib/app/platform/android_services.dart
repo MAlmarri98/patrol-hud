@@ -34,11 +34,13 @@ Future<AppServices> buildAndroidServices() async {
 
   final ble = UniversalBleLink();
   final classic = ChannelClassicLink();
+  final sdk = await _sdkOf(classic);
   final permissions = AndroidBluetoothPermissions(sdk: classic.sdk);
   final scanner = AndroidAdapterScanner(
     ble: ble,
     classic: classic,
     permissions: permissions,
+    scanNeedsLocation: sdk > 0 && sdk < 31,
   );
   final screen = ScreenChannel();
   await screen.begin();
@@ -65,18 +67,27 @@ Future<AppServices> buildAndroidServices() async {
       scanner: scanner,
     ),
     scanner: scanner,
-    motion: const AccelerometerMotionSource(),
-    location: GeolocatorLocationSource(),
+    motion: GravityMotionSource(),
+    location: GeolocatorLocationSource(sdk: sdk),
     compass: ChannelCompassSource(),
     httpPost: _post,
     share: AndroidShareService(cacheFolder: cache),
     screenAwake: screen,
-    background: const ForegroundServiceSession(),
+    background: ForegroundServiceSession(mayConnect: permissions.mayConnect),
     notifications: AlertNotifier(time: time),
     rotation: screen,
     system: const _AndroidSystemSettings(),
     bundledSpeedLimits: _loadBundledSpeedLimits,
   );
+}
+
+/// The Android API level, 0 when it is not known.
+Future<int> _sdkOf(ClassicLink classic) async {
+  try {
+    return await classic.sdk();
+  } on Exception {
+    return 0;
+  }
 }
 
 Future<Uint8List> _loadBundledSpeedLimits() async {

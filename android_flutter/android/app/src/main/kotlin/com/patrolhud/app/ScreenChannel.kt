@@ -14,7 +14,10 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/** Keeps the screen on, and sets and reports the screen direction. Dart side: screen_channel.dart. */
+/**
+ * Keeps the screen on, sets and reports the screen direction, and puts the app in the background.
+ * Dart side: screen_channel.dart.
+ */
 class ScreenChannel(private val activity: Activity, messenger: BinaryMessenger) :
     MethodChannel.MethodCallHandler, EventChannel.StreamHandler, DisplayManager.DisplayListener {
 
@@ -55,6 +58,7 @@ class ScreenChannel(private val activity: Activity, messenger: BinaryMessenger) 
                 activity.requestedOrientation = requested(names.toSet())
                 result.success(null)
             }
+            "moveToBack" -> result.success(activity.moveTaskToBack(true))
             "actual" -> result.success(actual())
             else -> result.notImplemented()
         }

@@ -37,7 +37,11 @@ jobs:
       - run: flutter test
         # Also after an analyze error, so one run shows both. The job still fails.
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-      - run: flutter build apk --release --build-number ${{ github.run_number }}
+      - name: Build the APK
+        run: |
+          version=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
+          test -n "$version"
+          flutter build apk --release --build-number ${{ github.run_number }} --dart-define=APP_VERSION="$version"
       - name: Show what is inside the APK
         run: |
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)

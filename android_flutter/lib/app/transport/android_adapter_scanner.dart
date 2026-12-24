@@ -13,6 +13,7 @@ class AndroidAdapterScanner implements AdapterScanner {
     required BleScan ble,
     required ClassicLink classic,
     required BluetoothPermissions permissions,
+    this.scanNeedsLocation = false,
   })  : _ble = ble,
         _classic = classic,
         _permissions = permissions;
@@ -31,6 +32,9 @@ class AndroidAdapterScanner implements AdapterScanner {
     final upper = name.toUpperCase();
     return nameHints.any(upper.contains);
   }
+
+  @override
+  final bool scanNeedsLocation;
 
   final BleScan _ble;
   final ClassicLink _classic;

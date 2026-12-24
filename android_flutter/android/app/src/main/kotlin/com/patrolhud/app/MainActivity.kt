@@ -7,6 +7,7 @@ class MainActivity : FlutterActivity() {
     private var classic: ClassicBluetoothChannel? = null
     private var screen: ScreenChannel? = null
     private var compass: CompassChannel? = null
+    private var gravity: GravityChannel? = null
     private var alerts: AlertsChannel? = null
     private var background: BackgroundChannel? = null
 
@@ -16,6 +17,7 @@ class MainActivity : FlutterActivity() {
         classic = ClassicBluetoothChannel(applicationContext, messenger)
         screen = ScreenChannel(this, messenger)
         compass = CompassChannel(this, messenger)
+        gravity = GravityChannel(applicationContext, messenger)
         alerts = AlertsChannel(applicationContext, messenger)
         background = BackgroundChannel(applicationContext, messenger)
     }
@@ -27,6 +29,8 @@ class MainActivity : FlutterActivity() {
         screen = null
         compass?.dispose()
         compass = null
+        gravity?.dispose()
+        gravity = null
         alerts?.dispose()
         alerts = null
         background?.dispose()

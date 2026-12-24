@@ -81,9 +81,17 @@ class _AdapterPickerViewState extends State<AdapterPickerView>
     unawaited(AppScope.read(context).services.system.openAppSettings());
   }
 
-  static String _problemText(TransportUnavailable problem) => switch (problem) {
+  static String _problemText(
+    TransportUnavailable problem, {
+    required bool needsLocation,
+  }) =>
+      switch (problem) {
         TransportUnavailable.bluetoothOff =>
           'Bluetooth is off. Switch it on, then tap Scan.',
+        TransportUnavailable.unauthorized when needsLocation =>
+          'Location permission is needed to find the adapter: this Android '
+              'version asks for it before a Bluetooth scan. Allow it in the '
+              'app settings, then come back.',
         TransportUnavailable.unauthorized =>
           'Bluetooth permission is needed to find the adapter. Allow it in '
               'the app settings, then come back.',
@@ -129,7 +137,10 @@ class _AdapterPickerViewState extends State<AdapterPickerView>
             children: <Widget>[
               hudRow(
                 child: HUDNote(
-                  _problemText(problem),
+                  _problemText(
+                    problem,
+                    needsLocation: scanner.scanNeedsLocation,
+                  ),
                   symbol: HUDIcons.warningFill,
                   tint: palette.warn,
                 ),
@@ -187,6 +198,15 @@ class _AdapterPickerViewState extends State<AdapterPickerView>
                   scanning
                       ? 'Scanning. Plug the adapter in and turn the ignition on.'
                       : 'No devices found.',
+                  style:
+                      HUDFonts.bodyText.copyWith(color: palette.textSecondary),
+                ),
+              ),
+            if (nearby.isEmpty && scanner.scanNeedsLocation)
+              hudRow(
+                child: Text(
+                  'Location must be on in the phone settings. Without it this '
+                  'Android version finds no devices.',
                   style:
                       HUDFonts.bodyText.copyWith(color: palette.textSecondary),
                 ),

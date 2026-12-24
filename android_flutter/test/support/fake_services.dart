@@ -153,6 +153,9 @@ class FakeAdapterScanner implements AdapterScanner {
   @override
   TransportUnavailable? problem;
 
+  @override
+  bool scanNeedsLocation = false;
+
   int startCount = 0;
   int stopCount = 0;
 

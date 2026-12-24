@@ -452,6 +452,9 @@ abstract interface class AdapterScanner implements Observable {
   /// Set when Bluetooth is off or not allowed.
   TransportUnavailable? get problem;
 
+  /// Android 11 and older: a scan needs the location permission and the Location switch.
+  bool get scanNeedsLocation;
+
   /// Asks for the Bluetooth permission when needed.
   Future<void> start();
   Future<void> stop();
