@@ -224,7 +224,7 @@ class _DashboardViewState extends State<DashboardView>
 
     // A car that answers standard OBD-II only does not have every reading: leave those tiles out.
     final bool hideUnsupported =
-        polling && !settings.vehicleProtocol.usesConsultSession;
+        polling && !settings.usesConsultSession;
     final List<MetricKey> strip = <MetricKey>[
       for (final MetricKey key in settings.layout.strip.take(6))
         if (!hideUnsupported ||

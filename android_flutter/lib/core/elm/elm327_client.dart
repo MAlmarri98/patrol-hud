@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../interfaces.dart';
-import '../pid/core_types.dart';
 import 'elm_result.dart';
 import 'response_accumulator.dart';
 import 'response_parser.dart';
@@ -170,7 +169,11 @@ class ELM327Client {
           return _timedOut(command);
         case _Answer(:final raw):
           final parsed = ResponseParser.parse(raw, command: command);
-          final shown = raw.replaceAll('\n', ' | ');
+          final shown = const LineSplitter()
+              .convert(raw)
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .join(' | ');
           if (parsed == const ELMErrorResponse(ResponseParser.mismatchMessage)) {
             _note('< (ignored, does not answer $command) $shown');
             continue;

@@ -12,7 +12,6 @@ import '../components/hud_format.dart';
 import '../components/hud_list.dart';
 import '../components/hud_page.dart';
 import '../dashboard/metric_info.dart';
-import '../kit/hud_components.dart';
 import '../kit/hud_fonts.dart';
 import '../kit/hud_icons.dart';
 import '../kit/hud_theme.dart';

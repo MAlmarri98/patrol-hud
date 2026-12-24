@@ -159,7 +159,7 @@ class AppScope extends InheritedNotifier<ObservableListenable> {
 | Bluetooth Classic SPP | own Kotlin channel | none |
 | Bluetooth permissions | `permission_handler 13.1.1` | MIT |
 | Accelerometer | `sensors_plus 7.1.1` | BSD-3 |
-| Location | `geolocator 14.2.0` | MIT |
+| Location | `geolocator 14.0.1` | MIT |
 | Share | `share_plus 13.3.1` | BSD-3 |
 | Folders | `path_provider 2.1.7` | BSD-3 |
 | Icons | `cupertino_icons 2.0.0` | MIT |

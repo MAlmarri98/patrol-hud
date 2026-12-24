@@ -88,7 +88,7 @@ void main() {
     final r = polling()
       ..apply(SampleEvent(sample(rpmKey, 2000, 0)))
       ..apply(const StateEvent(
-        SessionReconnecting(attempt: 1, retryIn: Duration(seconds: 2)),
+        SessionReconnecting(1, Duration(seconds: 2)),
       ));
     final s = r.snapshot(now: at(0.1), alerts: none);
     expect(s.reading(rpmKey).status, ReadingStatus.stale);
@@ -108,7 +108,7 @@ void main() {
     Reading maf() => r.snapshot(now: at(0), alerts: none).reading(mafKey);
     expect(maf().status, ReadingStatus.unsupported);
     r.apply(const StateEvent(
-      SessionReconnecting(attempt: 1, retryIn: Duration(seconds: 1)),
+      SessionReconnecting(1, Duration(seconds: 1)),
     ));
     expect(maf().status, ReadingStatus.unsupported);
     r.apply(const StateEvent(SessionDiscovering()));
@@ -170,7 +170,7 @@ void main() {
     r.apply(const StateEvent(SessionNegotiating()));
     expect(r.connectionStatus, ConnectionStatus.connecting);
     r.apply(const StateEvent(
-      SessionWaitingForECU(retryIn: Duration(seconds: 3)),
+      SessionWaitingForECU(Duration(seconds: 3)),
     ));
     expect(r.connectionStatus, ConnectionStatus.connected);
     r.apply(const StateEvent(SessionPolling()));

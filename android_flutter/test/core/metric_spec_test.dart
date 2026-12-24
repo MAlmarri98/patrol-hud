@@ -173,8 +173,8 @@ void main() {
 
     test('allCodesSorted', () {
       final s = SupportedPIDs();
-      s.merge(base: 0x00, bitmap: <int>[0x08, 0x00, 0x00, 0x00])  // PID 05 only;
-      s.merge(base: 0x20, bitmap: <int>[0x40, 0x00, 0x00, 0x00])  // PID 22;
+      s.merge(base: 0x00, bitmap: <int>[0x08, 0x00, 0x00, 0x00]); // PID 05 only
+      s.merge(base: 0x20, bitmap: <int>[0x40, 0x00, 0x00, 0x00]); // PID 22
       expect(s.allCodes, [0x05, 0x22]);
     });
 

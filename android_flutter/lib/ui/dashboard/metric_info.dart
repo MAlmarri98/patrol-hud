@@ -1,4 +1,3 @@
-import '../../app/app_scope.dart';
 import '../../core/elm/consult_ii_metrics.dart';
 import '../../core/interfaces.dart';
 import '../../core/pid/metric_spec.dart';

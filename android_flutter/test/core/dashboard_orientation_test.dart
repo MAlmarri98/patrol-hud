@@ -4,12 +4,12 @@ import 'package:app/core/interfaces.dart';
 import 'package:app/core/vehicle/dashboard_orientation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const Set<ScreenOrientation> _both = <ScreenOrientation>{
+final Set<ScreenOrientation> _both = <ScreenOrientation>{
   ScreenOrientation.landscapeLeft,
   ScreenOrientation.landscapeRight,
 };
-const Set<ScreenOrientation> _all = <ScreenOrientation>{ScreenOrientation.portrait, ..._both};
-const Set<ScreenOrientation> _portrait = <ScreenOrientation>{ScreenOrientation.portrait};
+final Set<ScreenOrientation> _all = <ScreenOrientation>{ScreenOrientation.portrait, ..._both};
+final Set<ScreenOrientation> _portrait = <ScreenOrientation>{ScreenOrientation.portrait};
 const List<bool> _flags = <bool>[false, true];
 
 ScreenOrientation _landscape(ScreenSide side) =>
@@ -42,7 +42,7 @@ void main() {
   test('automatic without releasing never requests', () {
     for (final ScreenOrientation actual in _all) {
       for (final bool device in _flags) {
-        expect(_plan(_automatic, actual: actual, device: device), const OrientationPlan(allowed: _all));
+        expect(_plan(_automatic, actual: actual, device: device), OrientationPlan(allowed: _all));
       }
     }
   });
@@ -83,12 +83,12 @@ void main() {
     for (final bool device in _flags) {
       expect(
         _plan(s, actual: ScreenOrientation.portrait, device: device),
-        const OrientationPlan(allowed: _portrait),
+        OrientationPlan(allowed: _portrait),
       );
       for (final ScreenSide side in ScreenSide.values) {
         expect(
           _plan(s, actual: _landscape(side), device: device),
-          const OrientationPlan(allowed: _portrait, request: _portrait),
+          OrientationPlan(allowed: _portrait, request: _portrait),
         );
       }
     }
@@ -103,11 +103,11 @@ void main() {
       );
       expect(
         _plan(s, actual: ScreenOrientation.portrait, device: true),
-        const OrientationPlan(allowed: _both, request: _both),
+        OrientationPlan(allowed: _both, request: _both),
       );
       for (final ScreenSide shown in ScreenSide.values) {
         for (final bool device in _flags) {
-          expect(_plan(s, actual: _landscape(shown), device: device), const OrientationPlan(allowed: _both));
+          expect(_plan(s, actual: _landscape(shown), device: device), OrientationPlan(allowed: _both));
         }
       }
     }
