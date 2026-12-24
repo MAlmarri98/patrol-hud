@@ -30,10 +30,13 @@ jobs:
       - uses: actions/cache@v4
         with: { path: ~/.android/debug.keystore, key: android-debug-key-v1 }
       - run: bash tool/prepare.sh
-      - run: flutter pub get
+      - id: packages
+        run: flutter pub get
       - run: dart run flutter_launcher_icons
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+        # Also after an analyze error, so one run shows both. The job still fails.
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
       - run: flutter build apk --release --build-number ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:

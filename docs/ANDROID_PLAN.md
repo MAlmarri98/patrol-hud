@@ -329,7 +329,7 @@ jobs:
 - **`tool/prepare.sh`** (`set -euo pipefail`), needed because this PC has no Flutter:
   1. `flutter create --platforms=android --org com.patrolhud --project-name app "$RUNNER_TEMP/scaffold"`, then `rsync -a --ignore-existing "$RUNNER_TEMP/scaffold/android/" android/`. Our manifest and Kotlin files win; Gradle files come from the template and give the id `com.patrolhud.app`.
   2. Copy `AppIcon-1024.png` and `uae-speedlimits.bin` to `assets/`, and `jumeirah-fixture.bin` to `test/fixtures/`.
-  3. Fetch the fonts from `google/fonts` at commit `dbfdcd6cf817c18d0ea706577a40d9c490f2d821` (percent-encode `[`, `]`, `,`) and stop unless `git hash-object` matches: `ofl/inter/Inter[opsz,wght].ttf` = `047c92f6e2212473dc436020afed689527076d44`; `ofl/robotoflex/RobotoFlex[GRAD,opsz,slnt,wdth,wght].ttf` = `2a11e4cd5588a89e0047140b09c912059d1a150f`; and each `OFL.txt`.
+  3. Fetch the fonts from `google/fonts` at commit `dbfdcd6cf817c18d0ea706577a40d9c490f2d821` (percent-encode `[`, `]`, `,`) and stop unless `git hash-object` matches: `ofl/inter/Inter[opsz,wght].ttf` = `047c92f6e2212473dc436020afed689527076d44`; `ofl/robotoflex/RobotoFlex[GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght].ttf` = `2a11e4cd5588a89e0047140b09c912059d1a150f`; and each `OFL.txt`.
   4. If `~/.android/debug.keystore` is missing, create it with `keytool` (alias `androiddebugkey`, password `android`).
   - Everything it creates is in `android_flutter/.gitignore`, together with `.dart_tool/` and `build/`.
 - **Debug key**: without the cache every build would have a new key and Android would refuse to update the installed app. GitHub drops caches unused for 7 days; after that the app must be uninstalled once, which deletes its trips and settings.

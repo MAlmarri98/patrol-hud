@@ -34,7 +34,7 @@ check() { # file, git blob hash
 
 fetch "inter/Inter%5Bopsz%2Cwght%5D.ttf" assets/fonts/Inter.ttf
 check assets/fonts/Inter.ttf 047c92f6e2212473dc436020afed689527076d44
-fetch "robotoflex/RobotoFlex%5BGRAD%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf" assets/fonts/RobotoFlex.ttf
+fetch "robotoflex/RobotoFlex%5BGRAD%2CXOPQ%2CXTRA%2CYOPQ%2CYTAS%2CYTDE%2CYTFI%2CYTLC%2CYTUC%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf" assets/fonts/RobotoFlex.ttf
 check assets/fonts/RobotoFlex.ttf 2a11e4cd5588a89e0047140b09c912059d1a150f
 fetch "inter/OFL.txt" assets/fonts/Inter-OFL.txt
 fetch "robotoflex/OFL.txt" assets/fonts/RobotoFlex-OFL.txt
