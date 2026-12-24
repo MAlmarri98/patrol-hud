@@ -17,6 +17,10 @@ import '../kit/hud_icons.dart';
 import '../kit/hud_theme.dart';
 import '../kit/material.dart';
 import '../settings/adapter_picker_view.dart';
+import '../console/raw_console_view.dart';
+import '../consult/consult_ii_live_view.dart';
+import '../consult/consult_probe_view.dart';
+import '../custompids/custom_pid_list_view.dart';
 
 /// What Diagnostics tells the speed limit service. Applied only when it changes.
 typedef _Sync = ({
@@ -128,9 +132,8 @@ class _DiagnosticsViewState extends State<DiagnosticsView>
 
     Widget mono(String title, String? value) =>
         hudRow(child: HUDValueRow(title, value ?? '--', isMono: true));
-    Widget tool(String title, HUDIcons symbol) => HUDNavRow(
-          onTap: () =>
-              unawaited(hudPush(context, NotInThisVersionPage(title))),
+    Widget tool(String title, HUDIcons symbol, Widget page) => HUDNavRow(
+          onTap: () => unawaited(hudPush(context, page)),
           child: HUDRowLabel(title, symbol),
         );
 
@@ -280,10 +283,26 @@ class _DiagnosticsViewState extends State<DiagnosticsView>
         HUDListSection(
           header: const HUDListHeader('Tools'),
           children: <Widget>[
-            tool('Raw console', HUDIcons.listBullet),
-            tool('Custom PIDs', HUDIcons.function),
-            tool('Nissan Consult II probe', HUDIcons.search),
-            tool('Nissan Consult II live', HUDIcons.waveform),
+            tool(
+              'Raw console',
+              HUDIcons.listBullet,
+              const RawConsoleView(),
+            ),
+            tool(
+              'Custom PIDs',
+              HUDIcons.function,
+              const CustomPIDListView(),
+            ),
+            tool(
+              'Nissan Consult II probe',
+              HUDIcons.search,
+              const ConsultProbeView(),
+            ),
+            tool(
+              'Nissan Consult II live',
+              HUDIcons.waveform,
+              const ConsultIILiveView(),
+            ),
           ],
         ),
       ],

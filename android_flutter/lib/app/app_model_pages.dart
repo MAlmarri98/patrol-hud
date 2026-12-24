@@ -25,6 +25,7 @@ abstract interface class DashboardPagesHost {
   FuelView get fuel;
   PhoneReadings get phoneReadings;
   bool get isPolling;
+  bool get accelerationTestActive;
   bool get isConsult;
   bool get isForeground;
 
@@ -55,7 +56,7 @@ class DashboardPagesModel {
   }
 
   PollContext get pollContext => PollContext.resolve(
-        testRunning: false,
+        testRunning: _host.accelerationTestActive,
         page2Selected: _pageShown == DashboardPageID.extra && extraPage != null,
         dashboardOnScreen: _onScreen,
         foreground: _host.isForeground,

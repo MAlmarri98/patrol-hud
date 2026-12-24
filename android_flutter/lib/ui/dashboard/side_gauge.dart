@@ -203,7 +203,7 @@ class _CardBody extends StatelessWidget {
             const SizedBox(width: 14),
           ],
         ),
-        _StatusCaption(reading),
+        _StatusCaption(reading, alignment: Alignment.center),
       ],
     );
   }
@@ -256,7 +256,7 @@ class _TileBody extends StatelessWidget {
                     style: labelStyle),
               ]),
             ),
-            if (severity != HUDSeverity.normal) _SeveritySlot(severity),
+            _SeveritySlot(severity),
           ],
         ),
         FittedBox(
@@ -386,9 +386,10 @@ class _SeveritySlot extends StatelessWidget {
 
 /// "Not supported", "Last ... ago", or an empty line that keeps the height.
 class _StatusCaption extends StatefulWidget {
-  const _StatusCaption(this.reading);
+  const _StatusCaption(this.reading, {this.alignment = Alignment.centerLeft});
 
   final Reading reading;
+  final Alignment alignment;
 
   @override
   State<_StatusCaption> createState() => _StatusCaptionState();
@@ -441,7 +442,7 @@ class _StatusCaptionState extends State<_StatusCaption> {
     };
     return HUDFitText(
       text,
-      alignment: Alignment.center,
+      alignment: widget.alignment,
       style: HUDFonts.caption2
           .copyWith(color: HUDThemeScope.of(context).textSecondary),
     );

@@ -7,6 +7,7 @@
 //  - The log keeps the raw traffic of both sessions; a VIN is never written into it.
 
 import 'dart:async';
+import 'dart:io' show Directory;
 
 import 'package:flutter/foundation.dart';
 
@@ -16,6 +17,7 @@ import '../core/elm/obd_session.dart';
 import '../core/interfaces.dart';
 import '../core/pid/core_types.dart';
 import '../core/sim/simulated_elm327.dart';
+import '../core/vehicle/acceleration_test.dart';
 import '../core/vehicle/alerts.dart';
 import '../core/vehicle/app_settings.dart';
 import '../core/vehicle/dashboard_poll_planner.dart';
@@ -26,6 +28,7 @@ import '../core/vehicle/trips.dart';
 import '../core/vehicle/vehicle_snapshot.dart';
 import 'app_model_pages.dart';
 import 'logging_transport.dart';
+import 'services/acceleration_gps.dart';
 import 'services/orientation_controller.dart';
 import 'services/phone_sensors.dart';
 import 'session_log.dart';
@@ -77,13 +80,24 @@ class AppModel extends ChangeNotifier implements AppController {
     _fuelTank = _settings.fuelTank;
     _alerts = AlertEngine(settings: _settings.alerts);
     _snapshot = VehicleSnapshot(updated: _time.now());
-    speedLimit = SpeedLimitService(location: services.location);
-    phone = PhoneSensors(
+    _speedLimit = SpeedLimitService(
+      location: services.location,
+      time: services.time,
+      httpPost: services.httpPost,
+      cacheDirectory: Directory('${services.folders.cache}/SpeedLimitRoads'),
+      bundledSpeedLimits: services.bundledSpeedLimits,
+    );
+    _accelerationGps = AccelerationGps(location: services.location);
+    _phone = PhoneSensors(
       motion: services.motion,
       location: services.location,
       compass: services.compass,
       preferences: services.preferences,
       time: services.time,
+    );
+    _phone.setOrientation(_mount(services.rotation.actual));
+    _rotationChanges = services.rotation.changes.listen(
+      (ScreenOrientation value) => _phone.setOrientation(_mount(value)),
     );
     orientation = OrientationController(
       rotation: services.rotation,
@@ -97,6 +111,12 @@ class AppModel extends ChangeNotifier implements AppController {
     if (_settings != settings) _save();
   }
 
+  static MountOrientation _mount(ScreenOrientation value) => switch (value.side) {
+        null => MountOrientation.portrait,
+        ScreenSide.left => MountOrientation.landscapeLeft,
+        ScreenSide.right => MountOrientation.landscapeRight,
+      };
+
   static const Duration _tickInterval = Duration(milliseconds: 500);
   static const Duration _notifyInterval = Duration(milliseconds: 50);
   static const double _fuelSaveSeconds = 30;
@@ -105,10 +125,13 @@ class AppModel extends ChangeNotifier implements AppController {
 
   @override
   final AppServices services;
+  late final SpeedLimitService _speedLimit;
+  late final PhoneSensors _phone;
+  late final StreamSubscription<ScreenOrientation> _rotationChanges;
   @override
-  late final SpeedLimitController speedLimit;
+  SpeedLimitController get speedLimit => _speedLimit;
   @override
-  late final PhoneSensorsController phone;
+  PhoneSensorsController get phone => _phone;
   @override
   late final OrientationControl orientation;
 
@@ -149,6 +172,11 @@ class AppModel extends ChangeNotifier implements AppController {
   int _ticks = 0;
   bool _notifyPending = false;
   bool _disposed = false;
+  late final AccelerationGps _accelerationGps;
+  AccelerationTest? _acceleration;
+
+  /// RPM is not read during an acceleration test, so an unknown engine state keeps the last one.
+  DateTime? _engineHoldUntil;
   List<AccelerationRun> _accelerationHistory = const <AccelerationRun>[];
 
   // State
@@ -298,6 +326,8 @@ class AppModel extends ChangeNotifier implements AppController {
     _diagnostics = const Diagnostics();
     _pages.markGapAll();
     _prepareReducer(isDemo: demo, holdsLastValue: false);
+    _phone.isDemo = demo;
+    _engineHoldUntil = null;
     services.notifications.configure(cooldown: _settings.alerts.renotifyAfter);
     if (!demo) {
       if (!_permissionAsked) {
@@ -555,6 +585,7 @@ class AppModel extends ChangeNotifier implements AppController {
   void _beginStop() {
     final _Run? run = _run;
     if (run == null) return;
+    _cancelAcceleration(AccelerationCancelReason.signalLost);
     _run = null;
     run.cancel.cancel();
     _detach();
@@ -568,6 +599,7 @@ class AppModel extends ChangeNotifier implements AppController {
     _diagnostics = const Diagnostics();
     _publish(const <AlertTransition>[]);
     if (!_reducer.isDemo) _background(services.background.stop(), 'Background service');
+    _phone.isDemo = false;
     _note(LogCategory.session, 'Session stopped');
   }
 
@@ -575,6 +607,7 @@ class AppModel extends ChangeNotifier implements AppController {
   void setForeground(bool foreground) {
     if (_foreground == foreground) return;
     _foreground = foreground;
+    _phone.setForeground(foreground);
     if (_active is _ConsultActive) _applyPollPlan();
     _updateScreenAwake();
   }
@@ -606,6 +639,7 @@ class AppModel extends ChangeNotifier implements AppController {
   // Events
 
   void _setState(SessionState state) {
+    if (state is! SessionPolling) _cancelAcceleration(AccelerationCancelReason.signalLost);
     _reducer.apply(StateEvent(state));
     _sessionState = state;
     _updateScreenAwake();
@@ -641,6 +675,13 @@ class AppModel extends ChangeNotifier implements AppController {
 
   void _handleSample(Sample sample) {
     final DateTime now = _time.now();
+    if (sample.metric == const StandardMetric(MetricID.speed)) {
+      _updateAcceleration((AccelerationTest test) => test.add(AccelerationPoint(
+            time: sample.date,
+            kmh: sample.value,
+            source: AccelerationSource.car,
+          )));
+    }
     final EngineStatus engine = _engine(now);
     final List<AlertTransition> transitions = <AlertTransition>[];
     if (engine != _lastEngine) {
@@ -653,8 +694,13 @@ class AppModel extends ChangeNotifier implements AppController {
     _pages.recordSample(sample);
   }
 
-  EngineStatus _engine(DateTime now) =>
-      _reducer.snapshot(now: now, alerts: const <ActiveAlert>[]).engine;
+  EngineStatus _engine(DateTime now) {
+    final EngineStatus engine =
+        _reducer.snapshot(now: now, alerts: const <ActiveAlert>[]).engine;
+    final DateTime? hold = _engineHoldUntil;
+    if (engine == EngineStatus.unknown && hold != null && now.isBefore(hold)) return _lastEngine;
+    return engine;
+  }
 
   Diagnostics _maskedDiagnostics(Diagnostics value) {
     final String? error = value.lastError;
@@ -697,6 +743,7 @@ class AppModel extends ChangeNotifier implements AppController {
     }
     _handleTrip(_trips.tick(engine: engine, now: now));
     _advanceFuel(now);
+    _updateAcceleration((AccelerationTest test) => test.tick(now: now));
     _publish(transitions);
     _pages.recordComputed(now);
     _ticks += 1;
@@ -718,8 +765,16 @@ class AppModel extends ChangeNotifier implements AppController {
     _applyPollPlan();
   }
 
+  /// Speed plus coolant every 5 s during an acceleration test (the overheat alert must keep
+  /// working), otherwise the lists for the visible dashboard page.
   void _applyPollPlan() {
+    final bool testing = _accelerationActive;
+    _reducer.coolantStaleAfter = testing ? const Duration(seconds: 15) : null;
     final _Active? active = _active;
+    if (active is _ObdActive) {
+      active.session.setPollFocus(testing ? const StandardMetric(MetricID.speed) : null);
+      return;
+    }
     if (active is! _ConsultActive) return;
     final ConsultPollPlan plan = _currentConsultPlan();
     if (plan == _consultPlan) return;
@@ -963,19 +1018,79 @@ class AppModel extends ChangeNotifier implements AppController {
     if (active is _ObdActive) active.session.setConsoleMode(on);
   }
 
-  // Acceleration test: the run itself is milestone 2.
+  // Acceleration test
+
+  bool get _accelerationActive => _acceleration?.phase.isActive ?? false;
 
   @override
-  AccelerationView? get acceleration => null;
+  AccelerationView? get acceleration => _acceleration;
 
   @override
   List<AccelerationRun> get accelerationHistory => _accelerationHistory;
 
   @override
-  void startAccelerationTest() {}
+  void startAccelerationTest() {
+    if (_disposed || !_isPolling || _accelerationActive) return;
+    _acceleration = AccelerationTest(now: _time.now());
+    _engineHoldUntil = DateTime.utc(9999);
+    _applyPollPlan();
+    // A demo drive has nothing to do with where the phone is.
+    if (!_reducer.isDemo) {
+      _background(
+        _accelerationGps.start((AccelerationPoint point) =>
+            _updateAcceleration((AccelerationTest test) => test.add(point))),
+        'Acceleration test GPS',
+      );
+    }
+    _note(LogCategory.session, 'Acceleration test armed (polling speed, coolant every 5 s)');
+    _notifyNow();
+  }
 
   @override
-  void stopAccelerationTest() {}
+  void stopAccelerationTest() {
+    _cancelAcceleration(AccelerationCancelReason.user);
+    _notifyNow();
+  }
+
+  /// Ends an active test; times already reached are kept on the screen.
+  void _cancelAcceleration(AccelerationCancelReason reason) =>
+      _updateAcceleration((AccelerationTest test) => test.cancel(reason));
+
+  void _updateAcceleration(void Function(AccelerationTest test) change) {
+    final AccelerationTest? test = _acceleration;
+    if (test == null || !test.phase.isActive) return;
+    change(test);
+    if (test.phase.isActive) {
+      _changed();
+      return;
+    }
+    final DateTime now = _time.now();
+    _accelerationGps.stop();
+    _engineHoldUntil = now.add(const Duration(seconds: 5)); // Until RPM is being read again.
+    _applyPollPlan();
+    _note(LogCategory.session, 'Acceleration test ended, normal polling restored');
+    // Simulated runs are never saved.
+    if (test.phase == AccelerationPhase.finished && !_reducer.isDemo) {
+      unawaited(_saveAcceleration(AccelerationRun(
+        id: newUuid(),
+        date: test.startedAt ?? now,
+        results: test.results,
+        source: test.source,
+      )));
+    }
+    _changed();
+  }
+
+  Future<void> _saveAcceleration(AccelerationRun run) async {
+    try {
+      await services.accelerationRuns.save(run);
+    } on Object catch (error) {
+      if (_disposed) return;
+      _note(LogCategory.session, 'Could not save acceleration run: $error',
+          level: LogLevel.error);
+    }
+    if (!_disposed) await reloadAccelerationHistory();
+  }
 
   @override
   Future<void> reloadAccelerationHistory() async {
@@ -1042,7 +1157,11 @@ class AppModel extends ChangeNotifier implements AppController {
     _beginStop();
     _disposed = true;
     _life.cancel();
+    _accelerationGps.stop();
+    unawaited(_rotationChanges.cancel());
     _pages.dispose();
+    _speedLimit.dispose();
+    _phone.dispose();
     super.dispose();
   }
 }
@@ -1069,6 +1188,8 @@ class _PagesHost implements DashboardPagesHost {
   PhoneReadings get phoneReadings => _model.phone.readings;
   @override
   bool get isPolling => _model._isPolling;
+  @override
+  bool get accelerationTestActive => _model._accelerationActive;
   @override
   bool get isConsult => _model._active is _ConsultActive;
   @override

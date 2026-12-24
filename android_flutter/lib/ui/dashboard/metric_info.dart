@@ -83,7 +83,6 @@ class MetricInfo {
         unit: pid.unit,
         decimals: pid.range.max - pid.range.min > 50 ? 0 : 1,
         range: pid.range,
-        zero: pid.range.min < 0 ? 0 : null,
       );
     }
     return MetricInfo(

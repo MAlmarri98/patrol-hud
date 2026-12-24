@@ -77,7 +77,6 @@ class FuelRangeCard extends StatelessWidget {
                   onTap: () => unawaited(
                       hudSheet(context, const RefuelSheet(), heightFactor: 0.6)),
                   child: hudGlassControl(
-                    shape: const StadiumBorder(),
                     child: ConstrainedBox(
                       constraints:
                           const BoxConstraints(minHeight: HUDTheme.minTouch),
@@ -101,10 +100,16 @@ class FuelRangeCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: HUDValueText(
+          // "Low" moves under the value when both do not fit on one line.
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
+              children: <Widget>[
+                HUDValueText(
                   range == null || !range.isFinite
                       ? '--'
                       : '\u2248 ${range.toStringAsFixed(0)}',
@@ -114,19 +119,23 @@ class FuelRangeCard extends StatelessWidget {
                       isLow ? HUDSeverity.warning : HUDSeverity.normal,
                   isStale: range == null,
                 ),
-              ),
-              if (isLow) ...<Widget>[
-                const SizedBox(width: 12),
-                HUDIcon(HUDIcons.fuelPumpFill, size: 15, color: palette.warn),
-                const SizedBox(width: 4),
-                Text(
-                  'Low',
-                  semanticsLabel: 'Low fuel',
-                  style: HUDFonts.text(15, FontWeight.w600)
-                      .copyWith(color: palette.warn),
-                ),
+                if (isLow)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: <Widget>[
+                      HUDIcon(HUDIcons.fuelPumpFill,
+                          size: 15, color: palette.warn),
+                      Text(
+                        'Low',
+                        semanticsLabel: 'Low fuel',
+                        style: HUDFonts.text(15, FontWeight.w600)
+                            .copyWith(color: palette.warn),
+                      ),
+                    ],
+                  ),
               ],
-            ],
+            ),
           ),
           const SizedBox(height: 10),
           Semantics(
@@ -252,7 +261,10 @@ class _RefuelSheetState extends State<RefuelSheet> {
     final bool isValid = hudParsePositive(_liters.text) != null;
     return HUDNavPage(
       title: 'Refuel',
-      trailing: HUDBarButton('Save', onPressed: isValid ? _save : null),
+      leading: HUDBarButton('Cancel',
+          onPressed: () => unawaited(Navigator.of(context).maybePop<void>())),
+      trailing: HUDBarButton('Save',
+          prominent: true, onPressed: isValid ? _save : null),
       children: <Widget>[
         HUDListSection(
           footer: const HUDListFooter(
@@ -269,7 +281,9 @@ class _RefuelSheetState extends State<RefuelSheet> {
             hudRow(
               child: HUDFieldRow('Odometer (km)',
                   field: HUDNumberField(
-                      controller: _odometer, placeholder: 'Optional')),
+                      controller: _odometer,
+                      placeholder: 'Optional',
+                      decimal: false)),
             ),
           ],
         ),

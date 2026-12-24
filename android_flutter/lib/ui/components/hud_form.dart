@@ -12,11 +12,15 @@ class HUDNumberField extends StatelessWidget {
     required this.controller,
     required this.placeholder,
     this.onChanged,
+    this.decimal = true,
   });
 
   final TextEditingController controller;
   final String placeholder;
   final ValueChanged<String>? onChanged;
+
+  /// False = number pad without a decimal separator.
+  final bool decimal;
 
   @override
   Widget build(BuildContext context) {
@@ -24,13 +28,46 @@ class HUDNumberField extends StatelessWidget {
     return TextField(
       controller: controller,
       onChanged: onChanged,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      keyboardType: TextInputType.numberWithOptions(decimal: decimal),
       textAlign: TextAlign.end,
       cursorColor: p.accent,
       style: HUDFonts.bodyText.copyWith(color: p.textPrimary),
       decoration: InputDecoration.collapsed(
         hintText: placeholder,
         hintStyle: HUDFonts.bodyText.copyWith(color: p.stale),
+      ),
+    );
+  }
+}
+
+/// The switch itself; the row around it handles the touch.
+class HUDSwitch extends StatelessWidget {
+  const HUDSwitch({super.key, required this.value});
+
+  final bool value;
+
+  @override
+  Widget build(BuildContext context) {
+    final HUDPalette p = HUDThemeScope.of(context);
+    return AnimatedContainer(
+      duration:
+          Duration(milliseconds: HUDTheme.reduceMotion(context) ? 0 : 200),
+      width: 51,
+      height: 31,
+      padding: const EdgeInsets.all(2),
+      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: value ? p.accent : p.segOff,
+        borderRadius: BorderRadius.circular(15.5),
+        border: Border.all(color: p.hairline, width: 0.5),
+      ),
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: const BoxDecoration(
+          color: Color(0xFFFFFFFF),
+          shape: BoxShape.circle,
+        ),
       ),
     );
   }
@@ -52,8 +89,6 @@ class HUDToggleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final HUDPalette p = HUDThemeScope.of(context);
-    final Duration duration =
-        Duration(milliseconds: HUDTheme.reduceMotion(context) ? 0 : 200);
     return MergeSemantics(
       child: Semantics(
         toggled: value,
@@ -68,27 +103,7 @@ class HUDToggleRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              AnimatedContainer(
-                duration: duration,
-                width: 51,
-                height: 31,
-                padding: const EdgeInsets.all(2),
-                alignment:
-                    value ? Alignment.centerRight : Alignment.centerLeft,
-                decoration: BoxDecoration(
-                  color: value ? p.accent : p.segOff,
-                  borderRadius: BorderRadius.circular(15.5),
-                  border: Border.all(color: p.hairline, width: 0.5),
-                ),
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFFFFF),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
+              HUDSwitch(value: value),
             ],
           ),
         ),

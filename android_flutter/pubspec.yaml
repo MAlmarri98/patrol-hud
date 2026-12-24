@@ -1,7 +1,7 @@
 name: app
 description: Patrol HUD for Android.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+5
 
 environment:
   sdk: ^3.14.0

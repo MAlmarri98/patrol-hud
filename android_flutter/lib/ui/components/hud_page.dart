@@ -97,6 +97,7 @@ class HUDNavPage extends StatefulWidget {
     super.key,
     required this.title,
     this.large = false,
+    this.leading,
     this.trailing,
     this.children = const <Widget>[],
     this.body,
@@ -106,6 +107,9 @@ class HUDNavPage extends StatefulWidget {
 
   /// Large title that scrolls away, as on the tab roots.
   final bool large;
+
+  /// Replaces the close / back button.
+  final Widget? leading;
   final Widget? trailing;
   final List<Widget> children;
 
@@ -143,6 +147,7 @@ class _HUDNavPageState extends State<HUDNavPage> {
     final HUDPalette palette = HUDThemeScope.of(context);
     final bool canPop = ModalRoute.of(context)?.canPop ?? false;
     final bool isSheet = ModalRoute.of(context) is PopupRoute<Object?>;
+    final Widget? leading = widget.leading;
     final Widget? trailing = widget.trailing;
     final Widget? body = widget.body;
     return ColoredBox(
@@ -174,7 +179,15 @@ class _HUDNavPageState extends State<HUDNavPage> {
                       ),
                     ),
                   ),
-                  if (canPop)
+                  if (leading != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 16),
+                        child: leading,
+                      ),
+                    )
+                  else if (canPop)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Semantics(
@@ -239,38 +252,70 @@ class _HUDNavPageState extends State<HUDNavPage> {
 
 /// Accent text button for the title bar.
 class HUDBarButton extends StatelessWidget {
-  const HUDBarButton(this.title, {super.key, required this.onPressed});
+  const HUDBarButton(
+    this.title, {
+    super.key,
+    required this.onPressed,
+    this.prominent = false,
+  });
 
   final String title;
+
+  /// Filled capsule for the main action of a sheet.
+  final bool prominent;
 
   /// Null greys the button out.
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            child: Center(
-              widthFactor: 1,
-              child: hudTextCap(
-                maxScale: 1.2,
-                child: Text(
-                  title,
-                  style: HUDFonts.bodyText.copyWith(
-                    color: onPressed == null
-                        ? HUDThemeScope.of(context).textSecondary
-                        : HUDThemeScope.of(context).accent,
-                  ),
-                ),
-              ),
-            ),
+  Widget build(BuildContext context) {
+    final HUDPalette palette = HUDThemeScope.of(context);
+    final bool enabled = onPressed != null;
+    final Color color;
+    if (!enabled) {
+      color = palette.textSecondary;
+    } else {
+      color = prominent ? palette.onAccent : palette.accent;
+    }
+    final Widget label = hudTextCap(
+      maxScale: 1.2,
+      child: Text(
+        title,
+        maxLines: 1,
+        style: HUDFonts.bodyText.copyWith(
+          color: color,
+          fontWeight: prominent ? FontWeight.w600 : null,
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          child: Center(
+            widthFactor: 1,
+            child: prominent
+                ? DecoratedBox(
+                    decoration: ShapeDecoration(
+                      shape: const StadiumBorder(),
+                      color: enabled ? palette.accent : palette.segOff,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
+                      child: label,
+                    ),
+                  )
+                : label,
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// List row that opens another page.
@@ -294,33 +339,5 @@ class HUDNavRow extends StatelessWidget {
             ),
           ],
         ),
-      );
-}
-
-/// Stands in for a screen that has not been ported yet.
-class NotInThisVersionPage extends StatelessWidget {
-  const NotInThisVersionPage(this.title, {super.key, this.large = false});
-
-  final String title;
-  final bool large;
-
-  @override
-  Widget build(BuildContext context) => HUDNavPage(
-        title: title,
-        large: large,
-        children: <Widget>[
-          HUDListSection(
-            children: <Widget>[
-              hudRow(
-                child: Text(
-                  'Not in this test version yet',
-                  style: HUDFonts.bodyText.copyWith(
-                    color: HUDThemeScope.of(context).textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       );
 }

@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart' as handler;
 
 import '../../core/interfaces.dart';
 import '../../core/pid/core_types.dart';
+import '../../core/vehicle/acceleration_run_store.dart';
 import '../../core/vehicle/app_settings.dart';
 import '../../core/vehicle/trip_store.dart';
 import '../services/alert_notifier.dart';
@@ -53,7 +54,9 @@ Future<AppServices> buildAndroidServices() async {
     ),
     preferences: await FilePreferenceStore.open('$documents/prefs.json'),
     trips: FileTripStore(directory: '$documents/Trips'),
-    accelerationRuns: _MemoryAccelerationRunStore(),
+    accelerationRuns: FileAccelerationRunStore(
+      directory: '$documents/AccelerationRuns',
+    ),
     transports: AndroidTransportFactory(
       time: time,
       ble: ble,
@@ -62,14 +65,14 @@ Future<AppServices> buildAndroidServices() async {
       scanner: scanner,
     ),
     scanner: scanner,
-    motion: const InactiveMotionSource(),
-    location: const InactiveLocationSource(),
-    compass: const InactiveCompassSource(),
+    motion: const AccelerometerMotionSource(),
+    location: GeolocatorLocationSource(),
+    compass: ChannelCompassSource(),
     httpPost: _post,
     share: AndroidShareService(cacheFolder: cache),
     screenAwake: screen,
-    background: const InactiveBackgroundSession(),
-    notifications: const InactiveAlertNotifier(),
+    background: const ForegroundServiceSession(),
+    notifications: AlertNotifier(time: time),
     rotation: screen,
     system: const _AndroidSystemSettings(),
     bundledSpeedLimits: _loadBundledSpeedLimits,
@@ -116,24 +119,5 @@ class _AndroidSystemSettings implements SystemSettings {
   @override
   Future<void> openAppSettings() async {
     await handler.openAppSettings();
-  }
-}
-
-/// Milestone 1 has no acceleration screen, so runs are not written to a file yet.
-class _MemoryAccelerationRunStore implements AccelerationRunStore {
-  final Map<String, AccelerationRun> _runs = <String, AccelerationRun>{};
-
-  @override
-  Future<void> save(AccelerationRun run) async {
-    _runs[run.id] = run;
-  }
-
-  @override
-  Future<List<AccelerationRun>> list() async =>
-      _runs.values.toList()..sort((a, b) => b.date.compareTo(a.date));
-
-  @override
-  Future<void> delete(String id) async {
-    _runs.remove(id);
   }
 }

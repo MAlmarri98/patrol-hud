@@ -5,8 +5,7 @@
 //  - There is no one-time request: the requested directions are allowed alone, and once the screen shows one of
 //    them (or after the 1 s check) the full set is allowed.
 //  - The direction of the device itself is not known, so it counts as upright.
-//  - `sidewaysEnabled` is false until the sideways Dashboard exists on Android: choices are saved, the screen
-//    stays upright and no notice is shown.
+//  - With `sidewaysEnabled` false, choices are saved, the screen stays upright and no notice is shown.
 
 import 'dart:async';
 
@@ -24,7 +23,7 @@ class OrientationController extends ChangeNotifier implements OrientationControl
     required TimeSource time,
     required DashboardOrientation Function() read,
     required void Function(DashboardOrientation value) write,
-    this.sidewaysEnabled = false,
+    this.sidewaysEnabled = true,
   })  : _rotation = rotation,
         _time = time,
         _read = read,

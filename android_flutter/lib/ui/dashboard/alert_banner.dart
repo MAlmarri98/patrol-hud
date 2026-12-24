@@ -117,10 +117,12 @@ class AlertBanner extends StatelessWidget {
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 4,
@@ -138,7 +140,7 @@ class AlertBanner extends StatelessWidget {
           Flexible(
             child: HUDFitText(
               '${info.compactLabel} $value',
-              alignment: Alignment.center,
+              alignment: Alignment.centerLeft,
               style: HUDFonts.text(17, FontWeight.w700)
                   .copyWith(color: color, fontFeatures: HUDFonts.tabular),
             ),

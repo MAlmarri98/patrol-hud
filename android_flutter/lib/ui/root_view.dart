@@ -145,6 +145,7 @@ class _TabShellState extends State<_TabShell> {
   };
   final Set<AppTab> _opened = <AppTab>{AppTab.dashboard};
   AppTab _tab = AppTab.dashboard;
+  bool? _barsHidden;
 
   @override
   void initState() {
@@ -154,6 +155,22 @@ class _TabShellState extends State<_TabShell> {
       AppScope.read(context)
           .orientation
           .setDashboardActive(_tab == AppTab.dashboard);
+    });
+  }
+
+  /// The sideways dashboard uses the whole screen.
+  void _hideSystemBars(bool hidden) {
+    if (hidden == _barsHidden) return;
+    final bool first = _barsHidden == null;
+    _barsHidden = hidden;
+    if (first && !hidden) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          hidden ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        ),
+      );
     });
   }
 
@@ -211,6 +228,9 @@ class _TabShellState extends State<_TabShell> {
   @override
   Widget build(BuildContext context) {
     final HUDPalette palette = HUDThemeScope.of(context);
+    final bool sideways =
+        _tab == AppTab.dashboard && dashboardIsSideways(context);
+    _hideSystemBars(sideways);
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -218,12 +238,15 @@ class _TabShellState extends State<_TabShell> {
       },
       child: Scaffold(
         backgroundColor: palette.bg,
+        // A keyboard in a sheet must not squeeze the dashboard.
+        resizeToAvoidBottomInset: _tab != AppTab.dashboard,
         body: IndexedStack(
           index: _tab.index,
           sizing: StackFit.expand,
           children: <Widget>[for (final AppTab tab in AppTab.values) _page(tab)],
         ),
-        bottomNavigationBar: _TabBar(selected: _tab, onSelect: _open),
+        bottomNavigationBar:
+            sideways ? null : _TabBar(selected: _tab, onSelect: _open),
       ),
     );
   }

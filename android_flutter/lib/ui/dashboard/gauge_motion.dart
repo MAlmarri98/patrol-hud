@@ -71,7 +71,7 @@ class PeakTracker {
       _stamp = now;
       return;
     }
-    if (now.difference(stamp).inMicroseconds / 1e6 <= holdSeconds) return;
+    if (now.difference(stamp).inMicroseconds / 1e6 < holdSeconds) return;
     if (reduceMotion) {
       _peak = live;
       _stamp = now;

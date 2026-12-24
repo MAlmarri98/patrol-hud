@@ -62,6 +62,7 @@ class FuelEconomyCard extends StatelessWidget {
               )
             else
               Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 spacing: 16,
                 children: [Flexible(child: now), Flexible(child: trip)],

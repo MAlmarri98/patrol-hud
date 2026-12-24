@@ -3,21 +3,24 @@ import 'dart:async';
 import '../../app/app_scope.dart';
 import '../../core/interfaces.dart';
 import '../../core/vehicle/app_settings.dart';
-import '../../core/vehicle/engine_profile.dart';
 import '../components/hud_controls.dart';
 import '../components/hud_form.dart';
 import '../components/hud_format.dart';
 import '../components/hud_list.dart';
 import '../components/hud_page.dart';
+import '../custompids/custom_pid_list_view.dart';
 import '../dashboard/fuel_range_card.dart';
 import '../display_preferences.dart';
+import '../engineprofile/engine_profile_view.dart';
 import '../kit/hud_fonts.dart';
 import '../kit/hud_icons.dart';
 import '../kit/hud_theme.dart';
 import '../kit/material.dart';
 import '../layout/gauge_layout_editor.dart';
+import '../thresholds/thresholds_view.dart';
 import 'adapter_picker_view.dart';
 import 'demo_scenario_picker.dart';
+import 'licences_view.dart';
 
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key});
@@ -118,8 +121,10 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         HUDListSection(
           footer: const HUDListFooter(
-            'Consult II mode: the normal OBD-II session never starts; use '
-            'Diagnostics > Nissan Consult II live.',
+            'The app finds the protocol itself: Nissan Consult II first, then '
+            'standard OBD-II. It remembers the one that answered. The E63 uses '
+            'standard OBD-II only. Consult II runs on the Dashboard; '
+            'Diagnostics > Nissan Consult II live is a read-only live view.',
           ),
           children: <Widget>[
             HUDPickerRow<VehicleProtocol>(
@@ -143,7 +148,7 @@ class _SettingsViewState extends State<SettingsView> {
           children: <Widget>[
             HUDNavRow(
               onTap: () => unawaited(
-                hudPush(context, const NotInThisVersionPage('Thresholds')),
+                hudPush(context, const ThresholdsView()),
               ),
               child: const HUDRowLabel('Thresholds', HUDIcons.sliders),
             ),
@@ -165,8 +170,10 @@ class _SettingsViewState extends State<SettingsView> {
         HUDListSection(
           header: const HUDListHeader('Display'),
           footer: const HUDListFooter(
-            'Screen direction applies to the Dashboard. This test version '
-            'stays upright.',
+            'Screen direction applies to the Dashboard. Automatic follows the '
+            'phone. Upright and Sideways stay fixed, even with auto-rotate '
+            'off. If Automatic does not turn, turn on auto-rotate in quick '
+            'settings.',
           ),
           children: <Widget>[
             HUDPickerRow<DashboardOrientationMode>(
@@ -352,7 +359,7 @@ class _SettingsViewState extends State<SettingsView> {
           children: <Widget>[
             HUDNavRow(
               onTap: () =>
-                  unawaited(hudPush(context, const _EngineProfilePage())),
+                  unawaited(hudPush(context, const EngineProfileView())),
               child: HUDValueRow('Engine profile', settings.engine.name),
             ),
             HUDNavRow(
@@ -362,7 +369,7 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             HUDNavRow(
               onTap: () => unawaited(
-                hudPush(context, const NotInThisVersionPage('Custom PIDs')),
+                hudPush(context, const CustomPIDListView()),
               ),
               child: const HUDRowLabel('Custom PIDs', HUDIcons.function),
             ),
@@ -372,13 +379,17 @@ class _SettingsViewState extends State<SettingsView> {
           header: const HUDListHeader('About'),
           children: <Widget>[
             hudRow(child: const HUDValueRow('App', 'PATROL HUD')),
-            hudRow(child: const HUDValueRow('Version', '0.1.0')),
+            hudRow(child: const HUDValueRow('Version', '0.2.0')),
             text(
               'Read-only OBD-II. Nothing is written to the car. No accounts or '
               'analytics. UAE speed limits are built in; the only network use '
               'is the optional speed limit lookup outside that data.',
             ),
             text('Speed limits \u00A9 OpenStreetMap contributors (ODbL).'),
+            HUDNavRow(
+              onTap: () => unawaited(hudPush(context, const LicencesView())),
+              child: const HUDRowLabel('Licences', HUDIcons.info),
+            ),
           ],
         ),
       ],
@@ -424,32 +435,6 @@ class _DimmingControl extends StatelessWidget {
               ),
             ),
           ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The ready-made engine profiles. Editing the numbers comes later.
-class _EngineProfilePage extends StatelessWidget {
-  const _EngineProfilePage();
-
-  @override
-  Widget build(BuildContext context) {
-    final AppController app = AppScope.of(context);
-    return HUDNavPage(
-      title: 'Engine profile',
-      children: <Widget>[
-        HUDListSection(
-          children: <Widget>[
-            for (final EngineProfile profile in EngineProfiles.presets)
-              HUDSelectRow(
-                profile.name,
-                isSelected: app.settings.engine == profile,
-                action: () =>
-                    app.settings = app.settings.copyWith(engine: profile),
-              ),
-          ],
         ),
       ],
     );

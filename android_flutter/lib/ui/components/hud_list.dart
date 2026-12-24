@@ -324,7 +324,7 @@ class HUDNote extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
             child: Text(text,
-                style: HUDFonts.footnote.copyWith(color: p.textSecondary))),
+                style: HUDFonts.footnote.copyWith(color: p.textPrimary))),
       ],
     );
   }

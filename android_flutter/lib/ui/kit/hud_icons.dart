@@ -66,7 +66,12 @@ enum HUDIcons {
   pedal(null),
   battery(null),
   chartLine(null),
-  level(null);
+  level(null),
+  fuelPump(null),
+  wind(null),
+  oilCan(null),
+  barometer(null),
+  speedometer(null);
 
   const HUDIcons(this.glyph);
 
@@ -191,6 +196,48 @@ class _DrawnIconPainter extends CustomPainter {
       canvas.drawCircle(const Offset(12, 12), 2.2, fill);
       poly([8, 8, 8, 16]);
       poly([16, 8, 16, 16]);
+    } else if (symbol == HUDIcons.fuelPump) {
+      box(4, 3, 14, 21, 1.8);
+      box(6.5, 5.8, 11.5, 10, 0.8);
+      poly([3, 21, 15, 21]);
+      poly([14, 12.5, 16.5, 13, 16.5, 17.5, 18.2, 18.5, 20, 17.5, 20, 8, 17, 5]);
+    } else if (symbol == HUDIcons.wind) {
+      void gust(double y, double end, double radius, bool up) {
+        final path = Path()
+          ..moveTo(3, y)
+          ..lineTo(end, y)
+          ..arcToPoint(
+            Offset(end - radius, y + (up ? -radius : radius)),
+            radius: Radius.circular(radius),
+            largeArc: true,
+            clockwise: !up,
+          );
+        canvas.drawPath(path, line);
+      }
+
+      gust(9, 13, 2.8, true);
+      gust(12.5, 18.5, 2.8, true);
+      gust(16, 14, 2.6, false);
+    } else if (symbol == HUDIcons.oilCan) {
+      poly([5, 11, 15, 11, 21.5, 7, 15.5, 18, 5, 18], close: true);
+      poly([10, 11, 10, 8]);
+      poly([7.5, 8, 12.5, 8]);
+      poly([5, 12.5, 2.2, 11, 2.2, 14.5, 5, 16]);
+    } else if (symbol == HUDIcons.barometer ||
+        symbol == HUDIcons.speedometer) {
+      canvas.drawCircle(const Offset(12, 12), 9.2, line);
+      canvas.drawCircle(const Offset(12, 12), 1.5, fill);
+      if (symbol == HUDIcons.barometer) {
+        poly([12, 12, 12, 6]);
+        poly([6, 12, 7, 12]);
+        poly([17, 12, 18, 12]);
+      } else {
+        poly([12, 12, 16.2, 8.2]);
+        poly([6, 13.5, 7, 13.3]);
+        poly([7.6, 7.6, 8.3, 8.3]);
+        poly([12, 5.4, 12, 6.4]);
+        poly([18, 13.5, 17, 13.3]);
+      }
     }
     canvas.restore();
   }

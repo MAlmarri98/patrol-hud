@@ -29,9 +29,8 @@ class GaugeDetailSheet extends StatelessWidget {
     final double? value = reading.value;
     final bool isLive = reading.status == ReadingStatus.fresh &&
         text != ReadingFormatter.placeholder;
-    final HUDSeverity severity = isLive
-        ? app.snapshot.level(metric).hudSeverity
-        : HUDSeverity.normal;
+    final HUDSeverity level = app.snapshot.level(metric).hudSeverity;
+    final HUDSeverity severity = isLive ? level : HUDSeverity.normal;
     final List<ThresholdRule> rules = app.settings.alerts.rules;
     final String unitSuffix = info.unit.isEmpty ? '' : ' ${info.unit}';
 
@@ -43,8 +42,8 @@ class GaugeDetailSheet extends StatelessWidget {
     };
     final DateTime? date = reading.date;
     final double? rate = app.diagnostics.rateHz[metric];
-    final HUDIcons? symbol = severity.symbol;
-    final String spoken = severity.spoken;
+    final HUDIcons? symbol = level.symbol;
+    final String spoken = level.spoken;
     final TextStyle axis =
         HUDTheme.axis.copyWith(color: p.textSecondary);
 
@@ -54,6 +53,7 @@ class GaugeDetailSheet extends StatelessWidget {
 
     return HUDNavPage(
       title: info.label,
+      leading: const SizedBox.shrink(),
       trailing: HUDBarButton(
         'Done',
         onPressed: () => unawaited(Navigator.of(context).maybePop<void>()),
@@ -80,7 +80,7 @@ class GaugeDetailSheet extends StatelessWidget {
               Row(
                 children: <Widget>[
                   if (symbol != null) ...<Widget>[
-                    HUDIcon(symbol, size: 16, color: severity.color(p)),
+                    HUDIcon(symbol, size: 16, color: level.color(p)),
                     const SizedBox(width: 6),
                   ],
                   Flexible(
@@ -146,8 +146,9 @@ class GaugeDetailSheet extends StatelessWidget {
                 '${hudNumber(info.range.min)} to '
                     '${hudNumber(info.range.max)}$unitSuffix',
               ),
-              for (final ThresholdRule rule in rules)
-                if (rule.metric == metric) ...<Widget>[
+              for (final ThresholdRule rule in rules
+                  .where((ThresholdRule rule) => rule.metric == metric)
+                  .take(1)) ...<Widget>[
                   limit('Warn above', rule.warnAbove, HUDSeverity.warning),
                   limit('Critical above', rule.critAbove, HUDSeverity.critical),
                   limit('Warn below', rule.warnBelow, HUDSeverity.warning),
@@ -177,30 +178,40 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(top: first ? 0 : 12),
       child: MergeSemantics(
-        child: Row(
-          children: <Widget>[
-            if (level != null && symbol != null) ...<Widget>[
-              HUDIcon(symbol, size: 15, color: level.color(p)),
-              const SizedBox(width: 6),
-            ],
-            Expanded(
-              child: Text(
-                title,
-                style: HUDFonts.subheadline.copyWith(color: p.textSecondary),
+        // The value moves under the title when both do not fit on one line.
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 2,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (level != null && symbol != null) ...<Widget>[
+                    HUDIcon(symbol, size: 15, color: level.color(p)),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: HUDFonts.subheadline
+                          .copyWith(color: p.textSecondary),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(
+              Text(
                 value,
-                textAlign: TextAlign.end,
                 style: HUDFonts.subheadline.copyWith(
                   color: p.textPrimary,
                   fontFeatures: HUDFonts.tabular,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

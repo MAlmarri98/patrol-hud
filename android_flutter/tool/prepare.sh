@@ -41,7 +41,9 @@ check assets/fonts/Inter.ttf 047c92f6e2212473dc436020afed689527076d44
 fetch "robotoflex/RobotoFlex%5BGRAD%2CXOPQ%2CXTRA%2CYOPQ%2CYTAS%2CYTDE%2CYTFI%2CYTLC%2CYTUC%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf" assets/fonts/RobotoFlex.ttf
 check assets/fonts/RobotoFlex.ttf 2a11e4cd5588a89e0047140b09c912059d1a150f
 fetch "inter/OFL.txt" assets/fonts/Inter-OFL.txt
+check assets/fonts/Inter-OFL.txt 21f6aff961064c2e429f570995e446bcdd555422
 fetch "robotoflex/OFL.txt" assets/fonts/RobotoFlex-OFL.txt
+check assets/fonts/RobotoFlex-OFL.txt f6ebd5a74b229728026776434c68deff3bec5eb0
 
 # 4. Debug signing key. Kept in the CI cache, never in the repository.
 key="$HOME/.android/debug.keystore"

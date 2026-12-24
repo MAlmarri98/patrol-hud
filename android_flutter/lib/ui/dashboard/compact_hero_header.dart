@@ -154,7 +154,6 @@ class _CompactHeroHeaderState extends GaugeTickerState<CompactHeroHeader> {
               ],
             ),
           ),
-          const SizedBox(width: 6),
           ListenableBuilder(
             listenable: ObservableListenable(app.speedLimit),
             builder: (BuildContext context, Widget? _) {
@@ -162,10 +161,13 @@ class _CompactHeroHeaderState extends GaugeTickerState<CompactHeroHeader> {
               if (limit == null || !limit.isFinite) {
                 return const SizedBox.shrink();
               }
-              return SpeedLimitSignView(
-                limitKmh: limit.round(),
-                size: 30,
-                approximate: app.speedLimit.limitIsApproximate,
+              return Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: SpeedLimitSignView(
+                  limitKmh: limit.round(),
+                  size: 30,
+                  approximate: app.speedLimit.limitIsApproximate,
+                ),
               );
             },
           ),
